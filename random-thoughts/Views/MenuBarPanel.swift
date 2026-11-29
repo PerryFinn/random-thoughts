@@ -27,11 +27,8 @@ struct MenuBarPanel: View {
         Group {
             if let selectedPoint {
                 IntelligenceDetailView(
+                    store: store,
                     point: selectedPoint,
-                    iqChange24Hours: store.iqChange24Hours(for: selectedPoint),
-                    iqHistory: store.iqHistory(for: selectedPoint),
-                    confidenceWarning: store.confidenceWarning(for: selectedPoint),
-                    sourceUpdatedAt: store.sourceUpdatedAt,
                     onBack: showOverview
                 )
                 .transition(.opacity.combined(with: .scale(scale: 0.98)))
@@ -77,9 +74,8 @@ struct MenuBarPanel: View {
                                             } label: {
                                                 IntelligenceCard(
                                                     point: point,
-                                                    iqChange24Hours: store.iqChange24Hours(for: point),
-                                                    comparison: store.comparisonWithNextLowerEffort(for: point),
-                                                    confidenceWarning: store.confidenceWarning(for: point)
+                                                    modelName: store.modelName(for: point.model),
+                                                    effortLabel: store.selectionLabel(for: point)
                                                 )
                                                 .contentShape(Rectangle())
                                             }
@@ -133,14 +129,8 @@ struct MenuBarPanel: View {
                     )
                 )
 
-            VStack(alignment: .leading, spacing: 0) {
-                Text("随想")
-                    .font(.headline)
-
-                Text("智能、成本与速度")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
+            Text("随想")
+                .font(.headline)
 
             Spacer()
         }
@@ -171,7 +161,7 @@ struct MenuBarPanel: View {
         ContentUnavailableView(
             "尚未选择模型",
             systemImage: "checklist.unchecked",
-            description: Text("请在设置中选择要显示的模型与推理强度。")
+            description: Text("请在设置中选择要显示的模型配置。")
         )
         .frame(height: 160)
     }
@@ -221,6 +211,10 @@ struct MenuBarPanel: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
 
+                Link("ModelDial", destination: IntelligenceService.radarURL)
+                    .font(.caption)
+                    .pointerStyle(.link)
+
                 Spacer()
 
                 Button(action: openSettings) {
@@ -250,12 +244,12 @@ struct MenuBarPanel: View {
     }
 
     private var statusText: String {
-        if store.errorMessage != nil, !store.points.isEmpty {
-            return "更新失败，正在显示缓存"
+        if store.errorMessage != nil {
+            return store.points.isEmpty ? "更新失败" : "更新失败，正在显示缓存"
         }
 
         if let updatedAt = store.sourceUpdatedAt {
-            return "数据更新于 \(updatedAt.formatted(date: .omitted, time: .shortened))"
+            return "发布于 \(updatedAt.formatted(date: .numeric, time: .shortened))"
         }
 
         return store.isRefreshing ? "正在更新…" : "等待更新"
@@ -291,15 +285,12 @@ struct MenuBarPanel: View {
     }
 
     private func modelGroupHeader(for model: String) -> some View {
-        let points = selectedPoints(for: model)
-        let displayName = points.first?.groupTitle ?? model
-
-        return HStack(spacing: 6) {
+        HStack(spacing: 6) {
             Image(systemName: "square.stack.3d.up.fill")
                 .font(.system(size: 10))
                 .foregroundStyle(.tertiary)
 
-            Text(displayName)
+            Text(store.modelName(for: model))
                 .font(.system(size: 12, weight: .semibold, design: .rounded))
                 .foregroundStyle(.secondary)
 

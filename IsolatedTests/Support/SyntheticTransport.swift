@@ -15,7 +15,7 @@ final class SyntheticTransport: Sendable {
         configuration.httpShouldSetCookies = false
         configuration.connectionProxyDictionary = [:]
         session = URLSession(configuration: configuration)
-        respond(with: Self.points)
+        respond(with: Self.overview)
     }
 
     var requests: [URLRequest] {
@@ -45,9 +45,61 @@ final class SyntheticTransport: Sendable {
         SyntheticURLProtocol.routes.withLock { $0[endpoint] = nil }
     }
 
-    // Entirely synthetic, matching the current public IntelligenceResponse JSON fields.
-    static let points = Data(
-        #"{"points":[{"model":"synthetic","effort":"max","iq":42}]}"#.utf8
+    // Synthetic scores with the public ModelDial overview schema.
+    static let overview = Data(
+        """
+        {
+          "displayNames": {"synthetic": "Synthetic"},
+          "effortDisplayNames": {"synthetic": {"xhigh": "max"}},
+          "hiddenModelIds": ["hidden-model", "hidden-route:synthetic:xhigh"],
+          "qualityScores": {
+            "weights": {"backend": 20, "frontend": 25, "knowledge": 35, "aesthetic": 10, "maintainability": 10}
+          },
+          "snapshot": {
+            "batch_id": "synthetic-batch",
+            "published_at": "2026-11-10T00:19:00.046Z",
+            "entries": [
+              {
+                "candidate_id": "route-a:synthetic:xhigh", "connection_id": "route-a",
+                "model_id": "synthetic", "reasoning_effort": "xhigh", "score_policy": "five-axis",
+                "backend_score": 90, "frontend_score": null, "knowledge_score": 85,
+                "aesthetic_score": null, "maintainability_score": null,
+                "overall_score": null, "three_axis_overall_score": 88
+              },
+              {
+                "candidate_id": "route-a:synthetic:high", "connection_id": "route-a",
+                "model_id": "synthetic", "reasoning_effort": "high", "score_policy": "five-axis",
+                "product_kind": "model", "productEvaluation": {"api_model_ranking_eligible": false},
+                "backend_score": 65, "frontend_score": 68, "knowledge_score": 71,
+                "aesthetic_score": 60, "maintainability_score": 55, "overall_score": 66.35
+              },
+              {
+                "candidate_id": "route-b:synthetic:xhigh", "connection_id": "route-b",
+                "model_id": "synthetic", "reasoning_effort": "xhigh", "score_policy": "five-axis",
+                "backend_score": 95, "frontend_score": 94, "knowledge_score": 91,
+                "aesthetic_score": 73, "maintainability_score": 61, "overall_score": 87.75
+              },
+              {
+                "candidate_id": "synthetic-bot", "connection_id": "bot",
+                "model_id": "synthetic", "reasoning_effort": "high", "score_policy": "five-axis",
+                "product_kind": "bot", "productEvaluation": {"api_model_ranking_eligible": false}, "overall_score": 100
+              },
+              {
+                "candidate_id": "hidden-route:synthetic:xhigh", "connection_id": "hidden-route",
+                "model_id": "synthetic", "reasoning_effort": "xhigh", "score_policy": "five-axis",
+                "backend_score": 100, "frontend_score": 100, "knowledge_score": 100,
+                "aesthetic_score": 100, "maintainability_score": 100, "overall_score": 100
+              },
+              {
+                "candidate_id": "route-a:hidden-model:high", "connection_id": "route-a",
+                "model_id": "hidden-model", "reasoning_effort": "high", "score_policy": "five-axis",
+                "backend_score": 100, "frontend_score": 100, "knowledge_score": 100,
+                "aesthetic_score": 100, "maintainability_score": 100, "overall_score": 100
+              }
+            ]
+          }
+        }
+        """.utf8
     )
 }
 

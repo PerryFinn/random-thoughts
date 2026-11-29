@@ -5,14 +5,15 @@ struct IntelligenceSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("状态栏显示")
+            Text("菜单栏显示")
                 .font(.title2.bold())
 
             HStack {
-                Button("选择前 \(IntelligenceStore.selectionLimit) 项") {
-                    store.selectAll()
+                Button("按综合分选前 \(IntelligenceStore.selectionLimit) 项") {
+                    store.selectTopPoints()
                 }
-                .pointerStyle(.link)
+                .disabled(store.points.isEmpty)
+                .pointerStyle(store.points.isEmpty ? .default : .link)
 
                 Button("全部清除") {
                     store.clearSelection()
@@ -39,7 +40,7 @@ struct IntelligenceSettingsView: View {
                 ContentUnavailableView {
                     Label("暂无模型", systemImage: "wifi.exclamationmark")
                 } description: {
-                    Text(store.errorMessage ?? "正在从 Codex Radar 获取数据…")
+                    Text(store.errorMessage ?? (store.isRefreshing ? "正在从 ModelDial 获取数据…" : "暂无评测数据"))
                 } actions: {
                     Button("重试") {
                         Task { await store.refresh() }
@@ -50,7 +51,7 @@ struct IntelligenceSettingsView: View {
             } else {
                 VStack(spacing: 0) {
                     HStack {
-                        Text("监控指标")
+                        Text("模型配置")
                             .font(.subheadline.weight(.semibold))
 
                         Spacer()
@@ -72,19 +73,14 @@ struct IntelligenceSettingsView: View {
                                 ForEach(store.points(for: model)) { point in
                                     Toggle(isOn: selectionBinding(for: point)) {
                                         HStack {
-                                            Text(point.effort)
+                                            Text(store.selectionLabel(for: point))
                                                 .fontWeight(.medium)
-                                                .frame(width: 72, alignment: .leading)
-
-                                            Text("IQ \(point.iq.formatted(.number.precision(.fractionLength(1))))")
-                                                .foregroundStyle(.secondary)
 
                                             Spacer()
 
-                                            if let minutes = point.averageMinutes {
-                                                Text("约 \(minutes.formatted(.number.precision(.fractionLength(0)))) 分钟")
-                                                    .foregroundStyle(.tertiary)
-                                            }
+                                            Text("综合分 \(point.overallScoreText)")
+                                                .monospacedDigit()
+                                                .foregroundStyle(.secondary)
                                         }
                                     }
                                     .toggleStyle(.checkbox)
@@ -97,13 +93,7 @@ struct IntelligenceSettingsView: View {
                                     )
                                 }
                             } header: {
-                                HStack {
-                                    Text(model)
-                                    Spacer()
-                                    Text("平均耗时")
-                                        .frame(width: 88, alignment: .trailing)
-                                }
-                                .frame(maxWidth: .infinity)
+                                Text(store.modelName(for: model))
                             }
                         }
                     }
@@ -117,7 +107,7 @@ struct IntelligenceSettingsView: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 if let updatedAt = store.sourceUpdatedAt {
-                    Text("数据源更新：\(Self.formatSourceUpdatedAt(updatedAt))")
+                    Text("发布于 \(Self.formatSourceUpdatedAt(updatedAt))")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

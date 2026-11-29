@@ -19,7 +19,7 @@ let package = Package(
                 "Support/AppLifecycleDelegate.swift", "Support/ProximityDeviceNameResolver.swift",
                 "Support/ProximityDevicePickerFocusBridge.swift", "Support/AppWindowCoordinator.swift",
                 "Support/SystemBridge.c", "Support/SystemBridge.h",
-                "Views/IQHistoryChart.swift", "Views/IntelligenceDetailView.swift", "Views/MenuBarPanel.swift",
+                "Views/MenuBarPanel.swift",
                 "Views/ProximityDevicePickerSheet.swift", "Views/ProximitySettingsView.swift"
             ],
             sources: [
@@ -29,6 +29,7 @@ let package = Package(
                 "Support/AppMenuCommands.swift",
                 "Support/AppTelemetry.swift",
                 "Views/IntelligenceCard.swift",
+                "Views/IntelligenceDetailView.swift",
                 "Views/IntelligenceSettingsView.swift",
                 "Views/SettingsView.swift"
             ],

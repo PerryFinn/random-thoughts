@@ -1,9 +1,8 @@
 import Foundation
 
 struct IntelligenceService: Sendable {
-    nonisolated static let endpoint = URL(
-        string: "https://codexradar.com/data/intelligence-efficiency.json?v=20260804-activity24h"
-    )!
+    nonisolated static let endpoint = URL(string: "https://modeldial.com/data/overview.json")!
+    nonisolated static let radarURL = URL(string: "https://modeldial.com/radar")!
 
     private let session: URLSession
     private let endpoint: URL

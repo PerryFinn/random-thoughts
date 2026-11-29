@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+@testable import random_thoughts
 
 @MainActor
 final class IsolatedTestEnvironment {
@@ -21,6 +22,15 @@ final class IsolatedTestEnvironment {
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         self.defaults = defaults
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+
+    func makeIntelligenceStore() -> IntelligenceStore {
+        IntelligenceStore(
+            service: .init(session: transport.session, endpoint: transport.endpoint),
+            defaults: defaults,
+            now: { self.clock.now },
+            sleep: { try await self.clock.sleep(for: $0) }
+        )
     }
 
     func close() {
