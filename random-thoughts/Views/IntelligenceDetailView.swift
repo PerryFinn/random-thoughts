@@ -104,18 +104,8 @@ struct IntelligenceDetailView: View {
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 8) {
-                Link("ModelDial", destination: IntelligenceService.radarURL)
-                    .pointerStyle(.link)
-
-                Link("CC BY 4.0", destination: URL(string: "https://creativecommons.org/licenses/by/4.0/")!)
-                    .pointerStyle(.link)
-
-                Spacer()
-
-                if let publishedAt = store.sourceUpdatedAt {
-                    Text("发布于 \(publishedAt.formatted(date: .numeric, time: .shortened))")
-                }
+            if let publishedAt = store.sourceUpdatedAt {
+                Text("发布于 \(publishedAt.formatted(date: .numeric, time: .shortened))")
             }
 
             if let batchID = store.batchID {
@@ -124,9 +114,13 @@ struct IntelligenceDetailView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .textSelection(.enabled)
-                    .accessibilityLabel("发布批次 \(batchID)")
+                    // A label directly on selectable text can recurse when AppKit reads it.
+                    .accessibilityRepresentation {
+                        Text("发布批次 \(batchID)")
+                    }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .font(.caption)
         .foregroundStyle(.secondary)
     }

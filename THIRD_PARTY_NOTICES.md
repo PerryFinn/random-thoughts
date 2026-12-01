@@ -1,5 +1,10 @@
 # Third-Party Notices
 
+## ModelDial
+
+ModelDial provides the model evaluation scores under CC BY 4.0.
+[Score data](https://modeldial.com/radar) · [License](https://creativecommons.org/licenses/by/4.0/)
+
 ## BLEUnlock
 
 Portions of the Bluetooth proximity lock and unlock implementation are derived

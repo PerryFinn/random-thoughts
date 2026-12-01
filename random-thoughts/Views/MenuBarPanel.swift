@@ -211,10 +211,6 @@ struct MenuBarPanel: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
 
-                Link("ModelDial", destination: IntelligenceService.radarURL)
-                    .font(.caption)
-                    .pointerStyle(.link)
-
                 Spacer()
 
                 Button(action: openSettings) {

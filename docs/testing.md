@@ -27,6 +27,8 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild \
 
 验收菜单栏入口时，用 Xcode 调试启动，确认图标出现，点击能打开和关闭面板，控制台没有 `layoutSubtreeIfNeeded` 布局重入警告。
 
+验收模型详情时，打开辅助功能检查器，从菜单栏面板点击一张模型卡片。确认检查器能读到「发布批次」和完整批次号，双击批次号能选中文字，点击「返回」后能再次看到原卡片。
+
 ## 隔离边界
 
 - SwiftPM 的 `random_thoughts` 库直接编译清单列出的生产 Swift 文件。生产入口、应用 Delegate、菜单栏状态项、窗口操作、蓝牙和系统操作适配器由 Xcode 应用目标编译。
