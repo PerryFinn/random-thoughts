@@ -70,6 +70,36 @@ struct IntelligenceIsolationTests {
         #expect(environment.transport.requests.count == 1)
     }
 
+    @Test func searchesAllModelsByDisplayNameAndIDInScoreOrder() async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        environment.transport.respond(with: Data("""
+            {
+              "displayNames": {"ref-a": "GPT-6.2 Sol", "ref-b": "GPT-6.2 Astra"},
+              "snapshot": {
+                "batch_id": "search", "published_at": "2026-11-10T00:00:00Z",
+                "entries": [
+                  {"candidate_id":"sol-high","model_id":"ref-a","reasoning_effort":"high",
+                   "connection_id":"test","score_policy":"five-axis","overall_score":60},
+                  {"candidate_id":"astra-max","model_id":"ref-b","reasoning_effort":"max",
+                   "connection_id":"test","score_policy":"five-axis","overall_score":70},
+                  {"candidate_id":"astra-low","model_id":"ref-b","reasoning_effort":"low",
+                   "connection_id":"test","score_policy":"five-axis","overall_score":50}
+                ]
+              }
+            }
+            """.utf8))
+        let store = environment.makeIntelligenceStore()
+        await store.refresh()
+
+        #expect(store.modelNames(matching: "G62") == ["ref-b", "ref-a"])
+        #expect(store.modelNames(matching: "  gPt 6.2 sL  ") == ["ref-a"])
+        #expect(store.modelNames(matching: "REF_A") == ["ref-a"])
+        #expect(store.modelNames(matching: "26g").isEmpty)
+        #expect(store.modelNames(matching: " \n ") == ["ref-b", "ref-a"])
+        #expect(store.selectedPointIDs == ["astra-max"])
+    }
+
     @Test func automaticRefreshOnlyContinuesWhenControlledTimeAdvances() async throws {
         let environment = try IsolatedTestEnvironment()
         defer { environment.close() }

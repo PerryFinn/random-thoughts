@@ -26,7 +26,7 @@ final class AppWindowCoordinator: NSObject, NSWindowDelegate {
         let size = SettingsView.windowSize
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.titled, .closable],
+            styleMask: SettingsView.windowStyleMask,
             backing: .buffered,
             defer: false
         )

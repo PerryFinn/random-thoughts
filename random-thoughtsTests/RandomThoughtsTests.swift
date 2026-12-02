@@ -57,7 +57,7 @@ struct RandomThoughtsTests {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [RejectingIntelligenceProtocol.self]
         return IntelligenceStore(
-            service: IntelligenceService(session: URLSession(configuration: configuration)),
+            fetchOverview: IntelligenceService(session: URLSession(configuration: configuration)).fetch,
             defaults: defaults,
             now: { Date(timeIntervalSince1970: 0) },
             sleep: { _ in throw CancellationError() }

@@ -12,7 +12,7 @@ let package = Package(
             name: "random_thoughts",
             path: "random-thoughts",
             exclude: [
-                "App", "Assets.xcassets", "Models/ProximityModels.swift",
+                "App", "Assets.xcassets", "Previews", "Models/ProximityModels.swift",
                 "Services/ProximityBluetoothController.swift", "Services/ProximityPresenceDetector.swift",
                 "Services/ProximitySystemController.swift", "Stores/ProximityLockStore.swift",
                 "Stores/ProximityDevicePickerState.swift", "Support/AppleDeviceNames.swift",

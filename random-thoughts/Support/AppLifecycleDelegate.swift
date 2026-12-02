@@ -10,7 +10,7 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate {
 
     override init() {
         let store = IntelligenceStore(
-            service: IntelligenceService(session: .shared),
+            fetchOverview: IntelligenceService(session: .shared).fetch,
             defaults: .standard,
             now: { Date() },
             sleep: { try await Task.sleep(for: .seconds($0)) }

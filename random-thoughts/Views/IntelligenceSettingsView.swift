@@ -2,8 +2,10 @@ import SwiftUI
 
 struct IntelligenceSettingsView: View {
     let store: IntelligenceStore
+    @State private var searchText = ""
 
     var body: some View {
+        let models = store.modelNames(matching: searchText)
         VStack(alignment: .leading, spacing: 14) {
             Text("菜单栏显示")
                 .font(.title2.bold())
@@ -68,7 +70,7 @@ struct IntelligenceSettingsView: View {
                     Divider()
 
                     List {
-                        ForEach(store.modelNames, id: \.self) { model in
+                        ForEach(models, id: \.self) { model in
                             Section {
                                 ForEach(store.points(for: model)) { point in
                                     Toggle(isOn: selectionBinding(for: point)) {
@@ -98,6 +100,11 @@ struct IntelligenceSettingsView: View {
                         }
                     }
                     .listStyle(.inset)
+                    .overlay {
+                        if models.isEmpty {
+                            ContentUnavailableView("未找到匹配的模型", systemImage: "magnifyingglass")
+                        }
+                    }
                 }
             }
 
@@ -114,6 +121,7 @@ struct IntelligenceSettingsView: View {
             }
         }
         .padding(20)
+        .searchable(text: $searchText, placement: .toolbar, prompt: "搜索模型")
     }
 
     static func formatSourceUpdatedAt(
@@ -135,3 +143,10 @@ struct IntelligenceSettingsView: View {
         )
     }
 }
+
+#if DEBUG && !SWIFT_PACKAGE
+#Preview("模型监控") {
+    @Previewable @StateObject var data = CanvasPreviewData("models")
+    data.settings
+}
+#endif

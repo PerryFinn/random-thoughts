@@ -8,18 +8,20 @@ struct MenuBarPanel: View {
     let store: IntelligenceStore
     let showSettings: () -> Void
     let proximityStore: ProximityLockStore?
-    @Environment(\.dismiss) private var dismiss
+    let quit: () -> Void
     @State private var selectedPointID: IntelligencePoint.ID?
 
     init(
         store: IntelligenceStore,
         showSettings: @escaping () -> Void,
         selectedPointID: IntelligencePoint.ID? = nil,
-        proximityStore: ProximityLockStore? = nil
+        proximityStore: ProximityLockStore? = nil,
+        quit: @escaping () -> Void = { NSApplication.shared.terminate(nil) }
     ) {
         self.store = store
         self.showSettings = showSettings
         self.proximityStore = proximityStore
+        self.quit = quit
         _selectedPointID = State(initialValue: selectedPointID)
     }
 
@@ -221,7 +223,7 @@ struct MenuBarPanel: View {
 
                 Button {
                     AppTelemetry.menuBar.info("Quit command selected")
-                    NSApplication.shared.terminate(nil)
+                    quit()
                 } label: {
                     Label("退出", systemImage: "power")
                 }
@@ -233,10 +235,7 @@ struct MenuBarPanel: View {
 
     private func openSettings() {
         AppTelemetry.menuBar.info("Settings command selected")
-        AppMenuCommands.openSettingsFromMenuBarPanel(
-            dismissPanel: dismiss.callAsFunction,
-            showSettings: showSettings
-        )
+        showSettings()
     }
 
     private var statusText: String {
@@ -305,3 +304,26 @@ struct MenuBarPanel: View {
         static let maximumCardAreaHeight: CGFloat = 590
     }
 }
+
+#if DEBUG
+#Preview("菜单栏面板", traits: .sizeThatFitsLayout) {
+    @Previewable @StateObject var data = CanvasPreviewData("menu")
+    @Previewable @State var showsSettings = false
+
+    if showsSettings {
+        data.settings
+            .toolbar {
+                Button("返回面板") { showsSettings = false }
+                    .keyboardShortcut(.cancelAction)
+                    .pointerStyle(.link)
+            }
+    } else {
+        MenuBarPanel(
+            store: data.models,
+            showSettings: { showsSettings = true },
+            proximityStore: data.proximity,
+            quit: {}
+        )
+    }
+}
+#endif

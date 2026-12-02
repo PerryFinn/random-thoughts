@@ -1,8 +1,10 @@
+import AppKit
 import Observation
 import SwiftUI
 
 struct SettingsView: View {
     static let windowSize = CGSize(width: 860, height: 620)
+    static let windowStyleMask: NSWindow.StyleMask = [.titled, .closable, .fullSizeContentView]
 
     @Observable
     final class Selection {
@@ -24,14 +26,40 @@ struct SettingsView: View {
             .listStyle(.sidebar)
             .navigationSplitViewColumnWidth(min: 180, ideal: 196, max: 220)
         } detail: {
-            switch selection.route {
-            case .intelligence:
-                intelligenceContent
-            case .proximityUnlock:
-                proximityContent
+            Group {
+                switch selection.route {
+                case .intelligence:
+                    intelligenceContent
+                case .proximityUnlock:
+                    proximityContent
+                }
             }
+            .background { SettingsSplitWidth().frame(width: 0, height: 0) }
         }
-        .frame(width: Self.windowSize.width, height: Self.windowSize.height)
+        .frame(width: Self.windowSize.width, height: Self.windowSize.height, alignment: .leading)
+    }
+}
+
+private struct SettingsSplitWidth: NSViewRepresentable {
+    func makeNSView(context: Context) -> AnchorView { AnchorView() }
+    func updateNSView(_ nsView: AnchorView, context: Context) {}
+
+    final class AnchorView: NSView {
+        private weak var splitWidth: NSLayoutConstraint?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            splitWidth?.isActive = false
+            guard window != nil, let parent = superview,
+                  let split = sequence(first: parent, next: \.superview)
+                    .first(where: { $0 is NSSplitView }) as? NSSplitView
+            else { return }
+
+            // The SwiftUI frame alone lets AppKit grow or shrink the split during the sidebar animation.
+            let width = split.widthAnchor.constraint(equalToConstant: SettingsView.windowSize.width)
+            width.isActive = true
+            splitWidth = width
+        }
     }
 }
 

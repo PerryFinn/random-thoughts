@@ -69,6 +69,18 @@ final class ProximityLockStore {
         refreshSecurityState()
     }
 
+#if DEBUG
+    convenience init(previewing bluetooth: PreviewBluetoothController, defaults: UserDefaults) {
+        self.init(defaults: defaults, bluetoothController: bluetooth, systemController: PreviewProximitySystem())
+        bluetooth.eventHandler = { [weak self] event in self?.handleBluetoothEvent(event) }
+        handleBluetoothEvent(.state(.poweredOn))
+        bluetooth.startScanning()
+        let phone = bluetooth.phone
+        selectDevice(.init(id: phone.id, reportedName: phone.name))
+        handleBluetoothEvent(.signal(rssi: phone.rssi, active: true))
+    }
+#endif
+
     var selectedDevice: ProximityDevice? {
         guard let selectedDeviceID = configuration.selectedDeviceID else { return nil }
         return devices.first { $0.id == selectedDeviceID }

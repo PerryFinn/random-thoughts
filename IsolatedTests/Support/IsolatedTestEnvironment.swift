@@ -26,7 +26,7 @@ final class IsolatedTestEnvironment {
 
     func makeIntelligenceStore() -> IntelligenceStore {
         IntelligenceStore(
-            service: .init(session: transport.session, endpoint: transport.endpoint),
+            fetchOverview: IntelligenceService(session: transport.session, endpoint: transport.endpoint).fetch,
             defaults: defaults,
             now: { self.clock.now },
             sleep: { try await self.clock.sleep(for: $0) }

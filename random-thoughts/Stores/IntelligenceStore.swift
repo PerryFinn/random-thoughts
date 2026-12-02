@@ -16,7 +16,7 @@ final class IntelligenceStore {
     private(set) var errorMessage: String?
     private var overview: IntelligenceResponse?
 
-    @ObservationIgnored private let service: IntelligenceService
+    @ObservationIgnored private let fetchOverview: @Sendable () async throws -> IntelligenceResponse
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let now: @MainActor @Sendable () -> Date
     @ObservationIgnored private let sleep: @MainActor @Sendable (TimeInterval) async throws -> Void
@@ -32,12 +32,12 @@ final class IntelligenceStore {
     }
 
     init(
-        service: IntelligenceService,
+        fetchOverview: @escaping @Sendable () async throws -> IntelligenceResponse,
         defaults: UserDefaults,
         now: @escaping @MainActor @Sendable () -> Date,
         sleep: @escaping @MainActor @Sendable (TimeInterval) async throws -> Void
     ) {
-        self.service = service
+        self.fetchOverview = fetchOverview
         self.defaults = defaults
         self.now = now
         self.sleep = sleep
@@ -70,6 +70,22 @@ final class IntelligenceStore {
         return points.compactMap { point in
             seen.insert(point.model).inserted ? point.model : nil
         }
+    }
+
+    func modelNames(matching searchText: String) -> [String] {
+        let query = searchText.lowercased().filter { $0.isLetter || $0.isNumber }
+        guard !query.isEmpty else { return modelNames }
+
+        func matches(_ name: String) -> Bool {
+            var remaining = name.lowercased()[...]
+            for character in query {
+                guard let index = remaining.firstIndex(of: character) else { return false }
+                remaining = remaining[remaining.index(after: index)...]
+            }
+            return true
+        }
+
+        return modelNames.filter { matches(modelName(for: $0)) || matches($0) }
     }
 
     var batchID: String? {
@@ -165,7 +181,7 @@ final class IntelligenceStore {
         defer { isRefreshing = false }
 
         do {
-            let response = try await service.fetch()
+            let response = try await fetchOverview()
             apply(response)
             lastRefreshAt = now()
             errorMessage = nil
@@ -227,3 +243,20 @@ final class IntelligenceStore {
         defaults.set(Array(selectedPointIDs).sorted(), forKey: Keys.selectedPointIDs)
     }
 }
+
+#if DEBUG && !SWIFT_PACKAGE
+extension IntelligenceStore {
+    convenience init(previewing response: IntelligenceResponse, defaults: UserDefaults) {
+        self.init(
+            fetchOverview: { response }, defaults: defaults,
+            now: { .now }, sleep: { _ in throw CancellationError() }
+        )
+        apply(response)
+        for model in modelNames {
+            if let point = points(for: model).first {
+                setSelected(true, point: point)
+            }
+        }
+    }
+}
+#endif

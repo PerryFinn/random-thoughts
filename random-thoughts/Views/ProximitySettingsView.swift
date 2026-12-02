@@ -315,3 +315,10 @@ struct ProximitySettingsView: View {
         return "\(Int(duration / 60)) 分钟"
     }
 }
+
+#if DEBUG
+#Preview("蓝牙解锁") {
+    @Previewable @StateObject var data = CanvasPreviewData("bluetooth", route: .proximityUnlock)
+    data.settings
+}
+#endif

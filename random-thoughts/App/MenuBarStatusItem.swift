@@ -48,7 +48,16 @@ final class MenuBarStatusItem: NSObject {
                 .accessibilityLabel("随想")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .popover(isPresented: $presentation.isPresented, arrowEdge: .top) {
-                    MenuBarPanel(store: store, showSettings: showSettings, proximityStore: proximityStore)
+                    MenuBarPanel(
+                        store: store,
+                        showSettings: {
+                            AppMenuCommands.openSettingsFromMenuBarPanel(
+                                dismissPanel: { presentation.isPresented = false },
+                                showSettings: showSettings
+                            )
+                        },
+                        proximityStore: proximityStore
+                    )
                 }
         }
     }
