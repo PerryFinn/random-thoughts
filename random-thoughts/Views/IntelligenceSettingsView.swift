@@ -58,6 +58,8 @@ struct IntelligenceSettingsView: View {
 
                         Spacer()
 
+                        modelSearchField
+
                         Text("\(store.selectedPointIDs.count)/\(IntelligenceStore.selectionLimit)")
                             .font(.subheadline.monospacedDigit())
                             .foregroundStyle(.secondary)
@@ -69,42 +71,12 @@ struct IntelligenceSettingsView: View {
 
                     Divider()
 
-                    List {
-                        ForEach(models, id: \.self) { model in
-                            Section {
-                                ForEach(store.points(for: model)) { point in
-                                    Toggle(isOn: selectionBinding(for: point)) {
-                                        HStack {
-                                            Text(store.selectionLabel(for: point))
-                                                .fontWeight(.medium)
-
-                                            Spacer()
-
-                                            Text("综合分 \(point.overallScoreText)")
-                                                .monospacedDigit()
-                                                .foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    .toggleStyle(.checkbox)
-                                    .disabled(!store.canSelect(point))
-                                    .pointerStyle(store.canSelect(point) ? .link : .default)
-                                    .help(
-                                        store.canSelect(point)
-                                            ? ""
-                                            : "最多只能追踪 \(IntelligenceStore.selectionLimit) 项"
-                                    )
-                                }
-                            } header: {
-                                Text(store.modelName(for: model))
+                    ModelEffortTable(store: store, modelIDs: models)
+                        .overlay {
+                            if models.isEmpty {
+                                ContentUnavailableView("未找到匹配的模型", systemImage: "magnifyingglass")
                             }
                         }
-                    }
-                    .listStyle(.inset)
-                    .overlay {
-                        if models.isEmpty {
-                            ContentUnavailableView("未找到匹配的模型", systemImage: "magnifyingglass")
-                        }
-                    }
                 }
             }
 
@@ -121,7 +93,30 @@ struct IntelligenceSettingsView: View {
             }
         }
         .padding(20)
-        .searchable(text: $searchText, placement: .toolbar, prompt: "搜索模型")
+    }
+
+    private var modelSearchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+
+            TextField("搜索模型", text: $searchText)
+                .textFieldStyle(.plain)
+                .onExitCommand { searchText = "" }
+
+            if !searchText.isEmpty {
+                Button("清除搜索", systemImage: "xmark.circle.fill") { searchText = "" }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .pointerStyle(.link)
+                    .help("清除搜索")
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(width: 180, height: 24)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
     }
 
     static func formatSourceUpdatedAt(
@@ -134,13 +129,6 @@ struct IntelligenceSettingsView: View {
         formatter.timeZone = timeZone
         formatter.dateFormat = "yyyy-dd-MM HH:mm"
         return formatter.string(from: date)
-    }
-
-    private func selectionBinding(for point: IntelligencePoint) -> Binding<Bool> {
-        Binding(
-            get: { store.isSelected(point) },
-            set: { store.setSelected($0, point: point) }
-        )
     }
 }
 

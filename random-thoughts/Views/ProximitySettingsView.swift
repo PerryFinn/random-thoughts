@@ -18,7 +18,6 @@ struct ProximitySettingsView: View {
             automationSection
         }
         .formStyle(.grouped)
-        .navigationTitle("蓝牙解锁")
         .onAppear {
             store.refreshSystemState()
         }

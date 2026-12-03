@@ -34,6 +34,7 @@ struct SettingsView: View {
                     proximityContent
                 }
             }
+            .navigationTitle(selection.route.title)
             .background { SettingsSplitWidth().frame(width: 0, height: 0) }
         }
         .frame(width: Self.windowSize.width, height: Self.windowSize.height, alignment: .leading)

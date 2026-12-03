@@ -31,6 +31,7 @@ let package = Package(
                 "Views/IntelligenceCard.swift",
                 "Views/IntelligenceDetailView.swift",
                 "Views/IntelligenceSettingsView.swift",
+                "Views/ModelEffortTable.swift",
                 "Views/SettingsView.swift"
             ],
             swiftSettings: [.defaultIsolation(MainActor.self)]

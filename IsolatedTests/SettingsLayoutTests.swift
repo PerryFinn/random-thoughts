@@ -26,6 +26,48 @@ struct SettingsLayoutTests {
         #expect(sidebar.convert(sidebar.bounds, to: nil).contains(toggleFrame))
     }
 
+    @Test func windowTitleFollowsTheSelectedSettingsPage() {
+        let settings = makeSettingsView(for: .intelligence)
+        let window = makeWindow(hosting: settings)
+        defer { window.contentView = nil }
+
+        #expect(window.title == SettingsRoute.intelligence.title)
+        for route in [SettingsRoute.proximityUnlock, .intelligence] {
+            settings.selection.route = route
+            window.contentView?.superview?.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            #expect(window.title == route.title)
+        }
+    }
+
+    @Test func searchAboveTheModelListFiltersAndRestoresItsRows() async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let store = environment.makeIntelligenceStore()
+        await store.refresh()
+        let window = makeWindow(hosting: IntelligenceSettingsView(store: store))
+        defer { window.contentView = nil }
+
+        let content = try #require(window.contentView)
+        let search = try #require(firstSubview(of: NSTextField.self, in: content))
+        let table = try #require(firstSubview(of: NSTableView.self, in: content))
+        #expect(search.placeholderString == "搜索模型")
+        #expect(search.convert(search.bounds, to: nil).minY >= table.convert(table.visibleRect, to: nil).maxY)
+        let allRows = table.numberOfRows
+        #expect(allRows > 0)
+
+        try #require(window.makeFirstResponder(search))
+        let editor = try #require(search.currentEditor() as? NSTextView)
+        editor.insertText("无匹配模型", replacementRange: editor.selectedRange())
+        content.layoutSubtreeIfNeeded()
+        #expect(table.numberOfRows == 0)
+
+        editor.selectAll(nil)
+        editor.deleteBackward(nil)
+        content.layoutSubtreeIfNeeded()
+        #expect(table.numberOfRows == allRows)
+    }
+
     @Test func modelListKeepsItsTrailingEdgeDuringSidebarResizing() async throws {
         let environment = try IsolatedTestEnvironment()
         defer { environment.close() }
@@ -45,7 +87,7 @@ struct SettingsLayoutTests {
         let split = separator.splitView
         let controller = try #require(split.delegate as? NSSplitViewController)
         let detail = try #require(controller.splitViewItems.last)
-        let table = try #require(firstTable(in: detail.viewController.view))
+        let table = try #require(firstSubview(of: NSTableView.self, in: detail.viewController.view))
         let sidebar = try #require(split.arrangedSubviews.first)
         let leadingInset = table.convert(table.bounds, to: host).minX - sidebar.frame.maxX
         let trailingEdge = table.convert(table.bounds, to: host).maxX
@@ -75,12 +117,129 @@ struct SettingsLayoutTests {
         }
     }
 
-    private func firstTable(in view: NSView) -> NSTableView? {
-        if let table = view as? NSTableView { return table }
-        return view.subviews.lazy.compactMap { firstTable(in: $0) }.first
+    @Test func showsAndSelectsEachChannelInOneEffortCell() async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let store = environment.makeIntelligenceStore()
+        await store.refresh()
+        let window = makeWindow(hosting: IntelligenceSettingsView(store: store).environment(\.accessibilityEnabled, true))
+        defer { window.contentView = nil }
+
+        let content = try #require(window.contentView)
+        let table = try #require(firstSubview(of: NSTableView.self, in: content))
+        #expect(table.numberOfRows == 1)
+        #expect(table.tableColumns.map(\.title) == ["模型 / 综合分", "max", "high"])
+        let cell = try #require(table.view(atColumn: 1, row: 0, makeIfNecessary: true))
+        let boxes = accessibleElements(with: .checkBox, in: cell)
+        let labels = boxes.compactMap { element in
+            let readLabel: (() -> String?)? = element.accessibilityLabel
+            return readLabel?()
+        }
+        #expect(labels == ["Synthetic，max · route-b，综合分 87.75", "Synthetic，max · route-a，综合分 暂无"])
+
+        let frames = boxes.compactMap { element in
+            let readFrame: (() -> NSRect)? = element.accessibilityFrame
+            return readFrame?()
+        }
+        try #require(frames.count == 2)
+        let cellFrame = window.convertToScreen(cell.convert(cell.bounds, to: nil))
+        #expect(frames.allSatisfy { !$0.isEmpty && cellFrame.insetBy(dx: -1, dy: -1).contains($0) })
+        #expect(!frames[0].intersects(frames[1]))
+
+        let press: (() -> Bool)? = boxes[1].accessibilityPerformPress
+        #expect(press?() == true)
+        #expect(store.selectedPointIDs == ["route-b:synthetic:xhigh", "route-a:synthetic:xhigh"])
     }
 
-    private func makeWindow(hosting settings: SettingsView) -> NSWindow {
+    @Test func effortHeadersCycleThroughHighestScoreDescendingAscendingAndDefault() async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let scores: [(String, String, String, Double?)] = [
+            ("Opus", "max", "A", 95), ("Astra", "max", "A", 92),
+            ("Astra", "high", "A", 90), ("Astra", "high", "B", 70),
+            ("Sol", "high", "A", 80), ("Tie", "high", "A", 80), ("Unscored", "high", "A", nil)
+        ]
+        let entries = scores.map { model, effort, channel, score in
+            IntelligencePoint(
+                id: "\(model)-\(effort)-\(channel)", model: model, effort: effort, connection: channel,
+                scorePolicy: "five-axis", productKind: "model", overallScore: score,
+                backendScore: nil, frontendScore: nil, knowledgeScore: nil, aestheticScore: nil, maintainabilityScore: nil
+            )
+        }
+        let response = IntelligenceResponse(
+            snapshot: .init(batchID: "sort", publishedAt: "2026-12-03T00:00:00Z", entries: entries),
+            displayNames: nil, effortDisplayNames: nil, hiddenModelIds: nil, qualityScores: nil
+        )
+        environment.transport.respond(with: try JSONEncoder().encode(response))
+        let store = environment.makeIntelligenceStore()
+        await store.refresh()
+        let window = makeWindow(hosting: IntelligenceSettingsView(store: store).environment(\.accessibilityEnabled, true))
+        defer { window.contentView = nil }
+
+        let content = try #require(window.contentView)
+        let table = try #require(firstSubview(of: NSTableView.self, in: content))
+        func visibleModels() throws -> [String] {
+            try (0..<table.numberOfRows).map { index in
+                let cell = try #require(table.view(atColumn: 0, row: index, makeIfNecessary: true))
+                let text = try #require(accessibleElements(with: .staticText, in: cell).first)
+                let readValue: (() -> Any?)? = text.accessibilityValue
+                return try #require(readValue?() as? String)
+            }
+        }
+        func applyHeaderSort(_ column: NSTableColumn, reversed: Bool = false) throws {
+            // AppKit alternates these two descriptors when a user clicks a column header.
+            let prototype = try #require(column.sortDescriptorPrototype)
+            let descriptor = reversed ? prototype.reversedSortDescriptor as? NSSortDescriptor : prototype
+            table.sortDescriptors = [try #require(descriptor)]
+            content.layoutSubtreeIfNeeded()
+        }
+
+        let original = ["Opus", "Astra", "Sol", "Tie", "Unscored"]
+        #expect(try visibleModels() == original)
+        let high = try #require(table.tableColumns.first { $0.title == "high" })
+        let max = try #require(table.tableColumns.first { $0.title == "max" })
+        try applyHeaderSort(high)
+        #expect(table.sortDescriptors.first?.ascending == false)
+        #expect(try visibleModels() == ["Astra", "Sol", "Tie", "Opus", "Unscored"])
+        try applyHeaderSort(high, reversed: true)
+        #expect(table.sortDescriptors.first?.ascending == true)
+        #expect(try visibleModels() == ["Sol", "Tie", "Astra", "Opus", "Unscored"])
+        try applyHeaderSort(high)
+        #expect(table.sortDescriptors.isEmpty)
+        #expect(try visibleModels() == original)
+
+        try applyHeaderSort(max)
+        try applyHeaderSort(max, reversed: true)
+        try applyHeaderSort(high)
+        #expect(table.sortDescriptors.count == 1 && table.sortDescriptors.first?.ascending == false)
+        #expect(try visibleModels() == ["Astra", "Sol", "Tie", "Opus", "Unscored"])
+        #expect(store.selectedPointIDs == ["Opus-max-A"])
+
+        let search = try #require(firstSubview(of: NSTextField.self, in: content))
+        try #require(window.makeFirstResponder(search))
+        let editor = try #require(search.currentEditor() as? NSTextView)
+        editor.insertText("o", replacementRange: editor.selectedRange())
+        content.layoutSubtreeIfNeeded()
+        #expect(try visibleModels() == ["Sol", "Opus", "Unscored"])
+        editor.selectAll(nil)
+        editor.deleteBackward(nil)
+        content.layoutSubtreeIfNeeded()
+        #expect(try visibleModels() == ["Astra", "Sol", "Tie", "Opus", "Unscored"])
+    }
+
+    private func accessibleElements(with role: NSAccessibility.Role, in element: AnyObject) -> [AnyObject] {
+        let readRole: (() -> NSAccessibility.Role?)? = element.accessibilityRole
+        if readRole?() == role { return [element] }
+        let children: (() -> [Any]?)? = element.accessibilityChildren
+        return (children?() ?? []).flatMap { accessibleElements(with: role, in: $0 as AnyObject) }
+    }
+
+    private func firstSubview<V: NSView>(of type: V.Type, in view: NSView) -> V? {
+        if let match = view as? V { return match }
+        return view.subviews.lazy.compactMap { firstSubview(of: type, in: $0) }.first
+    }
+
+    private func makeWindow(hosting settings: some View) -> NSWindow {
         let size = SettingsView.windowSize
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),

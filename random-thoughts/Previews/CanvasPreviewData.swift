@@ -31,7 +31,8 @@ final class CanvasPreviewData: ObservableObject {
             publishedAt: "2026-12-02T00:00:00Z",
             entries: [
                 point("gpt-6.2-astra", "max", score: 72),
-                point("gpt-6.2-astra", "high", score: 69.9),
+                point("gpt-6.2-astra", "high", connection: "渠道 A", score: 69.9),
+                point("gpt-6.2-astra", "high", connection: "渠道 B", score: 65),
                 point("gpt-6.2-sol", "high", score: 67.8),
                 point("gpt-6.2-sol", "low", score: 62.5),
                 point("claude-opus-5.5", "max", score: 70)
@@ -49,12 +50,14 @@ final class CanvasPreviewData: ObservableObject {
         )
     )
 
-    private static func point(_ model: String, _ effort: String, score: Double) -> IntelligencePoint {
+    private static func point(
+        _ model: String, _ effort: String, connection: String = "preview", score: Double
+    ) -> IntelligencePoint {
         IntelligencePoint(
-            id: "preview:\(model):\(effort)",
+            id: "preview:\(model):\(effort):\(connection)",
             model: model,
             effort: effort,
-            connection: "preview",
+            connection: connection,
             scorePolicy: "five-axis",
             productKind: "model",
             overallScore: score,
