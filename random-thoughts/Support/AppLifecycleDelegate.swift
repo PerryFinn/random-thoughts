@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 @MainActor
 final class AppLifecycleDelegate: NSObject, NSApplicationDelegate {
@@ -18,7 +19,13 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate {
         let proximityStore = ProximityLockStore()
         self.store = store
         self.proximityStore = proximityStore
-        windowCoordinator = AppWindowCoordinator(store: store, proximityStore: proximityStore)
+        windowCoordinator = AppWindowCoordinator { selection in
+            SettingsView(
+                selection: selection,
+                intelligenceContent: AnyView(IntelligenceSettingsView(store: store)),
+                proximityContent: AnyView(ProximitySettingsView(store: proximityStore))
+            )
+        }
         super.init()
     }
 

@@ -17,7 +17,7 @@ let package = Package(
                 "Services/ProximitySystemController.swift", "Stores/ProximityLockStore.swift",
                 "Stores/ProximityDevicePickerState.swift", "Support/AppleDeviceNames.swift",
                 "Support/AppLifecycleDelegate.swift", "Support/ProximityDeviceNameResolver.swift",
-                "Support/ProximityDevicePickerFocusBridge.swift", "Support/AppWindowCoordinator.swift",
+                "Support/ProximityDevicePickerFocusBridge.swift",
                 "Support/SystemBridge.c", "Support/SystemBridge.h",
                 "Views/MenuBarPanel.swift",
                 "Views/ProximityDevicePickerSheet.swift", "Views/ProximitySettingsView.swift"
@@ -32,6 +32,7 @@ let package = Package(
                 "Stores/IntelligenceStore.swift",
                 "Support/AppMenuCommands.swift",
                 "Support/AppTelemetry.swift",
+                "Support/AppWindowCoordinator.swift",
                 "Views/IntelligenceCard.swift",
                 "Views/IntelligenceDetailView.swift",
                 "Views/IntelligenceSettingsView.swift",

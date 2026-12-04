@@ -341,8 +341,8 @@ struct ProximityLockTests {
         #expect(selected.signal(at: Date(), bluetoothPoweredOn: true) == .unavailable)
     }
 
-    @Test @MainActor func settingsWindowKeepsMigratedLayoutSize() {
-        #expect(SettingsView.windowSize == CGSize(width: 860, height: 620))
+    @Test @MainActor func settingsWindowOpensAtItsOriginalSize() {
+        #expect(SettingsView.defaultWindowSize == CGSize(width: 860, height: 620))
     }
 
     @Test @MainActor func devicePickerKeepsConfiguredLayoutSize() {

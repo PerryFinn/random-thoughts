@@ -3,14 +3,17 @@ import SwiftUI
 
 @MainActor
 final class AppWindowCoordinator: NSObject, NSWindowDelegate {
-    private let store: IntelligenceStore
-    private let proximityStore: ProximityLockStore
+    private let makeSettingsView: @MainActor (SettingsView.Selection) -> SettingsView
+    private let present: @MainActor (NSWindow) -> Void
     private let settingsSelection = SettingsView.Selection()
     private var settingsWindow: NSWindow?
 
-    init(store: IntelligenceStore, proximityStore: ProximityLockStore) {
-        self.store = store
-        self.proximityStore = proximityStore
+    init(
+        present: @escaping @MainActor (NSWindow) -> Void = AppWindowCoordinator.presentOnActiveDisplay,
+        makeSettingsView: @escaping @MainActor (SettingsView.Selection) -> SettingsView
+    ) {
+        self.present = present
+        self.makeSettingsView = makeSettingsView
     }
 
     var isSettingsKeyWindow: Bool {
@@ -23,7 +26,7 @@ final class AppWindowCoordinator: NSObject, NSWindowDelegate {
             return
         }
 
-        let size = SettingsView.windowSize
+        let size = SettingsView.defaultWindowSize
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: SettingsView.windowStyleMask,
@@ -36,13 +39,7 @@ final class AppWindowCoordinator: NSObject, NSWindowDelegate {
         window.isRestorable = false
         window.tabbingMode = .disallowed
         window.collectionBehavior = .fullScreenNone
-        window.contentView = NSHostingView(rootView: SettingsView(
-            selection: settingsSelection,
-            intelligenceContent: AnyView(IntelligenceSettingsView(store: store)),
-            proximityContent: AnyView(ProximitySettingsView(store: proximityStore))
-        ))
-        window.contentMinSize = size
-        window.contentMaxSize = size
+        window.contentView = NSHostingView(rootView: makeSettingsView(settingsSelection))
         window.setContentSize(size)
         window.delegate = self
         settingsWindow = window
@@ -61,7 +58,7 @@ final class AppWindowCoordinator: NSObject, NSWindowDelegate {
         NSApplication.shared.setActivationPolicy(.accessory)
     }
 
-    private func present(_ window: NSWindow) {
+    private static func presentOnActiveDisplay(_ window: NSWindow) {
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
         centerOnActiveDisplay(window)
@@ -70,7 +67,7 @@ final class AppWindowCoordinator: NSObject, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
     }
 
-    private func centerOnActiveDisplay(_ window: NSWindow) {
+    private static func centerOnActiveDisplay(_ window: NSWindow) {
         guard let screen = NSApplication.shared.keyWindow?.screen
                 ?? NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
                 ?? NSScreen.main else {

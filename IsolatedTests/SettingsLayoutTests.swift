@@ -6,11 +6,45 @@ import Testing
 @MainActor
 struct SettingsLayoutTests {
     @Test(arguments: SettingsRoute.allCases)
-    func settingsFitsWithoutCreatingAWindow(route: SettingsRoute) {
+    func settingsFitsAtItsDefaultSizeWithoutCreatingAWindow(route: SettingsRoute) {
         let hostingView = NSHostingView(rootView: makeSettingsView(for: route))
 
-        #expect(hostingView.fittingSize == NSSize(width: 860, height: 620))
+        #expect(hostingView.fittingSize == SettingsView.defaultWindowSize)
         #expect(hostingView.window == nil)
+    }
+
+    @Test func settingsContentFollowsWidthAndHeightIndependently() throws {
+        var presentedWindow: NSWindow?
+        let coordinator = AppWindowCoordinator(present: { presentedWindow = $0 }) { selection in
+            makeSettingsView(for: .intelligence, selection: selection)
+        }
+        coordinator.showSettings()
+        let window = try #require(presentedWindow)
+        defer { window.contentView = nil }
+        let host = try #require(window.contentView)
+        host.superview?.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        let split = try #require(firstSubview(of: NSSplitView.self, in: host))
+        #expect(window.styleMask.contains(.resizable))
+        #expect(host.bounds.size == NSSize(width: 860, height: 620))
+
+        let sizes = [
+            NSSize(width: 1040, height: SettingsView.defaultWindowSize.height),
+            NSSize(width: 1040, height: 740),
+            NSSize(width: SettingsView.minimumContentSize.width, height: 740)
+        ]
+        for size in sizes {
+            window.setContentSize(size)
+            host.superview?.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            #expect(host.bounds.size == size)
+            #expect(split.bounds.size == size)
+        }
+        window.setContentSize(window.contentMinSize)
+        host.superview?.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        #expect(window.contentLayoutRect.size == NSSize(width: 720, height: 480))
+        #expect(split.bounds.size == host.bounds.size)
     }
 
     @Test func sidebarToggleFitsInsideTheSidebarInTheTitleBar() throws {
@@ -68,7 +102,8 @@ struct SettingsLayoutTests {
         #expect(table.numberOfRows == allRows)
     }
 
-    @Test func modelListKeepsItsTrailingEdgeDuringSidebarResizing() async throws {
+    @Test(arguments: [NSSize(width: 720, height: 480), NSSize(width: 1040, height: 740)])
+    func modelListKeepsItsTrailingEdgeDuringSidebarResizing(size: NSSize) async throws {
         let environment = try IsolatedTestEnvironment()
         defer { environment.close() }
         let store = environment.makeIntelligenceStore()
@@ -88,11 +123,20 @@ struct SettingsLayoutTests {
         let controller = try #require(split.delegate as? NSSplitViewController)
         let detail = try #require(controller.splitViewItems.last)
         let table = try #require(firstSubview(of: NSTableView.self, in: detail.viewController.view))
+        let scrollView = try #require(table.enclosingScrollView)
         let sidebar = try #require(split.arrangedSubviews.first)
-        let leadingInset = table.convert(table.bounds, to: host).minX - sidebar.frame.maxX
-        let trailingEdge = table.convert(table.bounds, to: host).maxX
+        let trailingInset = host.bounds.maxX - scrollView.convert(scrollView.bounds, to: host).maxX
+        #expect(trailingInset >= 0)
+        window.setContentSize(size)
+        host.superview?.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        let scrollFrame = scrollView.convert(scrollView.bounds, to: host)
+        let leadingInset = scrollFrame.minX - sidebar.frame.maxX
+        let trailingEdge = scrollFrame.maxX
         let visibleEdge = table.convert(table.visibleRect, to: host).maxX
-        #expect(!table.bounds.isEmpty && trailingEdge <= host.bounds.maxX)
+        #expect(!table.bounds.isEmpty && host.bounds.maxX - trailingEdge == trailingInset)
+        let search = try #require(firstSubview(of: NSTextField.self, in: detail.viewController.view))
+        #expect(host.bounds.contains(search.convert(search.bounds, to: host)))
 
         // Reproduce AppKit's intermediate size requests independently of the display's animation clock.
         let width = split.widthAnchor.constraint(equalToConstant: host.bounds.width)
@@ -110,7 +154,7 @@ struct SettingsLayoutTests {
             let splitFrame = split.convert(split.bounds, to: host)
             #expect(splitFrame.width == host.bounds.width)
             #expect(splitFrame.minX == host.bounds.minX)
-            let tableFrame = table.convert(table.bounds, to: host)
+            let tableFrame = scrollView.convert(scrollView.bounds, to: host)
             #expect(tableFrame.minX == sidebarWidth + leadingInset)
             #expect(tableFrame.maxX == trailingEdge)
             #expect(table.convert(table.visibleRect, to: host).maxX == visibleEdge)
@@ -276,7 +320,8 @@ struct SettingsLayoutTests {
     func longDeviceNameLeavesRenameAndStopVisible(hasAlias: Bool) throws {
         let original = "测试用蓝牙设备"
         let name = hasAlias ? String(repeating: "很长的设备别名", count: 12) : original
-        let width: CGFloat = 560
+        // Leave room for the 220-point sidebar and its divider at the minimum window width.
+        let width = SettingsView.minimumContentSize.width - 220 - 1
         var renameCount = 0
         let form = Form {
             Section("监控设备") {
@@ -344,7 +389,7 @@ struct SettingsLayoutTests {
         return view.subviews.lazy.compactMap { firstSubview(of: type, in: $0) }.first
     }
 
-    private func makeWindow(hosting settings: some View, size: NSSize = SettingsView.windowSize) -> NSWindow {
+    private func makeWindow(hosting settings: some View, size: NSSize = SettingsView.defaultWindowSize) -> NSWindow {
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: SettingsView.windowStyleMask, backing: .buffered, defer: true
@@ -357,8 +402,9 @@ struct SettingsLayoutTests {
         return window
     }
 
-    private func makeSettingsView(for route: SettingsRoute) -> SettingsView {
-        let selection = SettingsView.Selection()
+    private func makeSettingsView(
+        for route: SettingsRoute, selection: SettingsView.Selection = .init()
+    ) -> SettingsView {
         selection.route = route
         return SettingsView(
             selection: selection,
