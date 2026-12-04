@@ -58,7 +58,25 @@ final class IntelligenceStore {
     }
 
     var selectedPoints: [IntelligencePoint] {
-        points.filter { selectedPointIDs.contains($0.id) }
+        let ids = selectedPointIDs
+        return points.filter { ids.contains($0.id) }
+    }
+
+    struct SelectedModelGroup: Identifiable {
+        let id: String
+        let points: [IntelligencePoint]
+    }
+
+    var selectedModelGroups: [SelectedModelGroup] {
+        let byModel = Dictionary(grouping: selectedPoints, by: \.model)
+        guard !byModel.isEmpty else { return [] }
+        return modelNames.compactMap { model in
+            byModel[model].map { SelectedModelGroup(id: model, points: $0) }
+        }
+    }
+
+    var cachedDataWarning: String? {
+        errorMessage != nil && !points.isEmpty ? "更新失败，正在显示缓存" : nil
     }
 
     var hasReachedSelectionLimit: Bool {
@@ -209,12 +227,12 @@ final class IntelligenceStore {
             let rhsScore = rhs.overallScore ?? -.infinity
             return lhsScore == rhsScore ? lhs.id < rhs.id : lhsScore > rhsScore
         }
+        guard let defaultPoint = points.first else { return }
         if hasSavedSelection {
             reconcileSavedSelection()
             return
         }
 
-        guard let defaultPoint = points.first else { return }
         if let legacyIDs = defaults.stringArray(forKey: Keys.legacySelectedPointIDs) {
             let candidatesByLegacyID = Dictionary(grouping: points) { "\($0.model)|\($0.effort)" }
             let matchedIDs = legacyIDs.compactMap { legacyID -> String? in

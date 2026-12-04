@@ -22,6 +22,12 @@ struct ProximityPresenceDetector: Sendable {
         self.sampleLimit = sampleLimit
     }
 
+    static func validRSSI(_ value: Int, error: Error? = nil) -> Int? {
+        // LE RSSI is measured in dBm. 127 means a reading is unavailable.
+        guard error == nil, (-127...20).contains(value) else { return nil }
+        return value
+    }
+
     mutating func reset(at date: Date, present: Bool = true) {
         isPresent = present
         recentRSSIs.removeAll(keepingCapacity: true)
@@ -125,6 +131,10 @@ enum ProximityAutomaticUnlockPolicy {
             && configuration.unlockRSSI != nil
     }
 
+    static func shouldPromptForPassword(configuration: ProximityConfiguration, hasPassword: Bool) -> Bool {
+        isEnabled(configuration: configuration) && !configuration.wakeWithoutUnlocking && !hasPassword
+    }
+
     static func shouldAttempt(
         configuration: ProximityConfiguration,
         manualLock: Bool,
@@ -140,20 +150,29 @@ enum ProximityAutomaticUnlockPolicy {
     }
 }
 
-enum ProximityScreenUnlockPolicy {
-    struct Actions: Equatable, Sendable {
-        var shouldRunIntrudedScript: Bool
-        var shouldResumePlayback: Bool
+struct ProximityScreenUnlockPolicy {
+    enum Method { case automatic, manual }
+
+    private var passwordEnteredAt: Date?
+    private var handledUnlock = false
+
+    mutating func screenDidLock() {
+        passwordEnteredAt = nil
+        handledUnlock = false
     }
 
-    static func actions(
-        elapsedSinceAutomaticUnlock: TimeInterval,
-        automaticUnlockEnabled: Bool
-    ) -> Actions {
-        let wasManualUnlock = elapsedSinceAutomaticUnlock >= 10
-        return Actions(
-            shouldRunIntrudedScript: wasManualUnlock && automaticUnlockEnabled,
-            shouldResumePlayback: wasManualUnlock
-        )
+    mutating func passwordEntered(at date: Date) {
+        passwordEnteredAt = date
+        handledUnlock = false
+    }
+
+    mutating func confirm(at notificationDate: Date, isScreenLocked: Bool) -> Method? {
+        guard !isScreenLocked, !handledUnlock else { return nil }
+        handledUnlock = true
+        defer { passwordEnteredAt = nil }
+        if let passwordEnteredAt, (0..<10).contains(notificationDate.timeIntervalSince(passwordEnteredAt)) {
+            return .automatic
+        }
+        return .manual
     }
 }

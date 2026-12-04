@@ -107,14 +107,22 @@ struct ProximityLockTests {
         )
     }
 
-    @Test func manualUnlockResumesPlaybackWhenAutomaticUnlockIsDisabled() {
-        let actions = ProximityScreenUnlockPolicy.actions(
-            elapsedSinceAutomaticUnlock: 11,
-            automaticUnlockEnabled: false
-        )
-
-        #expect(!actions.shouldRunIntrudedScript)
-        #expect(actions.shouldResumePlayback)
+    @Test @MainActor func manualUnlockResumesPlaybackWhenAutomaticUnlockIsDisabled() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let system = FakeProximitySystemController()
+        system.wasPlaying = true
+        let store = ProximityLockStore(defaults: defaults, bluetoothController: FakeBluetoothController(), systemController: system)
+        store.setConfigurationValue(\.pauseNowPlaying, to: true)
+        store.lockNow()
+        store.handleSystemEvent(.screenLocked)
+        system.screenLocked = false
+        store.handleSystemEvent(.screenUnlocked)
+        store.handleSystemEvent(.screenUnlocked)
+        await waitUntil(timeout: .seconds(2)) { system.resumeCount == 1 }
+        #expect(system.resumeCount == 1)
+        #expect(system.scriptEvents.isEmpty)
     }
 
     @Test func updateCheckerOnlyAcceptsNewerVersions() {
@@ -341,7 +349,7 @@ struct ProximityLockTests {
         #expect(ProximityDevicePickerSheet.windowSize == CGSize(width: 500, height: 420))
     }
 
-    @Test func devicePickerSearchMatchesNamesAndIdentifier() throws {
+    @Test @MainActor func devicePickerSearchMatchesNamesAndIdentifier() throws {
         let id = try #require(UUID(uuidString: "A1B2C3D4-1234-5678-90AB-CDEF12345678"))
         let entry = ProximityDevicePickerEntry(
             selection: ProximityDeviceSelection(
@@ -682,7 +690,7 @@ struct ProximityLockTests {
         #expect(system.notifiedReasons.isEmpty)
     }
 
-    @Test @MainActor func closeEventTypesStoredPasswordIntoLockedScreen() async throws {
+    @Test @MainActor func closeEventRunsUnlockActionsOnlyAfterSystemConfirmation() async throws {
         let suiteName = "com.perryfinn.random-thoughts.proximity-unlock-tests"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
@@ -690,7 +698,7 @@ struct ProximityLockTests {
 
         let bluetooth = FakeBluetoothController()
         let system = FakeProximitySystemController()
-        system.screenLocked = true
+        system.wasPlaying = true
         system.password = "secret"
         let store = ProximityLockStore(
             defaults: defaults,
@@ -699,18 +707,57 @@ struct ProximityLockTests {
         )
         var configuration = ProximityConfiguration.default
         configuration.selectedDeviceID = UUID()
+        configuration.pauseNowPlaying = true
         store.updateConfiguration(configuration)
         store.start()
 
         bluetooth.send(.state(.poweredOn))
         bluetooth.send(.presence(isPresent: false, reason: .lost))
+        store.handleSystemEvent(.screenLocked)
         bluetooth.send(.presence(isPresent: true, reason: .close))
         await waitUntil(timeout: .seconds(2)) {
             !system.enteredPasswords.isEmpty
         }
 
         #expect(system.enteredPasswords == ["secret"])
-        #expect(system.scriptEvents == ["unlocked:none"])
+        #expect(system.scriptEvents == ["lost:none"])
+        store.handleSystemEvent(.screenUnlocked)
+        #expect(system.scriptEvents == ["lost:none"])
+        #expect(system.resumeCount == 0)
+        system.screenLocked = false
+        store.handleSystemEvent(.screenUnlocked)
+        store.handleSystemEvent(.screenUnlocked)
+        await waitUntil(timeout: .seconds(2)) { system.resumeCount == 1 }
+        #expect(system.scriptEvents == ["lost:none", "unlocked:none"])
+        #expect(system.resumeCount == 1)
+        store.handleSystemEvent(.screenLocked)
+        store.handleSystemEvent(.screenUnlocked)
+        #expect(system.scriptEvents.last == "intruded:none")
+    }
+
+    @Test @MainActor func promptsOnlyForAMonitoredDeviceThatNeedsTheCapability() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let bluetooth = FakeBluetoothController()
+        let system = FakeProximitySystemController()
+        let store = ProximityLockStore(defaults: defaults, bluetoothController: bluetooth, systemController: system)
+        store.start()
+        bluetooth.send(.state(.poweredOff))
+        #expect(system.powerWarnings == 0)
+        store.setConfigurationValue(\.wakeWithoutUnlocking, to: true)
+        let device = ProximityDeviceSelection(id: UUID(), reportedName: "测试设备")
+        store.selectDevice(device)
+        let reopened = ProximityLockStore(defaults: defaults, bluetoothController: FakeBluetoothController(), systemController: system)
+        reopened.start()
+        #expect(system.passwordPrompts == 0)
+        bluetooth.send(.state(.poweredOn))
+        bluetooth.send(.state(.poweredOff))
+        bluetooth.send(.state(.poweredOff))
+        #expect(system.powerWarnings == 1)
+        store.setConfigurationValue(\.wakeWithoutUnlocking, to: false)
+        store.selectDevice(device)
+        #expect(system.passwordPrompts == 1)
     }
 
     @Test @MainActor func awayEventCancelsPendingPasswordEntry() async throws {
@@ -801,6 +848,10 @@ private final class FakeProximitySystemController: ProximitySystemControlling {
     var scriptEvents: [String] = []
     var enteredPasswords: [String] = []
     var accessibilityPermissionRequests = 0
+    var wasPlaying = false
+    var resumeCount = 0
+    var powerWarnings = 0
+    var passwordPrompts = 0
 
     var isScreenLocked: Bool { screenLocked }
     var isAccessibilityTrusted: Bool { accessibilityTrusted }
@@ -809,7 +860,10 @@ private final class FakeProximitySystemController: ProximitySystemControlling {
     var applicationScriptURL: URL? { URL(fileURLWithPath: "/tmp/event") }
 
     func requestAccessibilityPermission() { accessibilityPermissionRequests += 1 }
-    func promptForPassword() -> String? { password }
+    func promptForPassword() -> String? {
+        passwordPrompts += 1
+        return password
+    }
     func storePassword(_ password: String) throws { self.password = password }
     func fetchPassword() throws -> String? { password }
     func deletePassword() throws { password = nil }
@@ -822,8 +876,8 @@ private final class FakeProximitySystemController: ProximitySystemControlling {
     func wakeDisplay() {}
     func sendEscapeKey() {}
     func enterPassword(_ password: String) { enteredPasswords.append(password) }
-    func pauseNowPlaying(completion: @escaping (Bool) -> Void) { completion(false) }
-    func resumeNowPlaying() {}
+    func pauseNowPlaying(completion: @escaping (Bool) -> Void) { completion(wasPlaying) }
+    func resumeNowPlaying() { resumeCount += 1 }
 
     func runEventScript(argument: String, rssi: Int?) {
         scriptEvents.append("\(argument):\(rssi.map(String.init) ?? "none")")
@@ -835,5 +889,5 @@ private final class FakeProximitySystemController: ProximitySystemControlling {
     func removeLockNotification() {}
     func notifyUpdateAvailable(version: String, releasesURL: URL) {}
     func setLaunchAtLogin(_ enabled: Bool) throws { launchAtLoginRequested = enabled }
-    func presentBluetoothPowerWarning() {}
+    func presentBluetoothPowerWarning() { powerWarnings += 1 }
 }

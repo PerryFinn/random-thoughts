@@ -21,6 +21,7 @@ final class ProximityBluetoothController: NSObject, ProximityBluetoothControllin
     private static let manufacturerName = CBUUID(string: "2A29")
     private static let modelName = CBUUID(string: "2A24")
     private static let exposureNotification = CBUUID(string: "FD6F")
+    private static let activeReadTimeout: TimeInterval = 10
 
     private var centralManager: CBCentralManager!
     private var configuration: ProximityConfiguration
@@ -28,6 +29,7 @@ final class ProximityBluetoothController: NSObject, ProximityBluetoothControllin
     private var monitoredPeripheral: CBPeripheral?
     private var detector = ProximityPresenceDetector()
     private var scanMode = false
+    private var metadataScan = ProximityMetadataScan()
     private var activeModeTask: Task<Void, Never>?
     private var maintenanceTask: Task<Void, Never>?
     private var connectionTask: Task<Void, Never>?
@@ -92,10 +94,7 @@ final class ProximityBluetoothController: NSObject, ProximityBluetoothControllin
 
     func restartScanning() {
         scanMode = true
-        for device in discoveredDevices.values
-        where device.peripheral !== monitoredPeripheral {
-            centralManager.cancelPeripheralConnection(device.peripheral)
-        }
+        endMetadataScan()
         discoveredDevices.removeAll(keepingCapacity: true)
         publishDevices()
 
@@ -108,7 +107,27 @@ final class ProximityBluetoothController: NSObject, ProximityBluetoothControllin
 
     func stopScanning() {
         scanMode = false
+        endMetadataScan()
         reconcileScanning()
+    }
+
+    private func keepsMonitoringConnection(_ peripheral: CBPeripheral) -> Bool {
+        peripheral.identifier == configuration.selectedDeviceID && !configuration.passiveMode
+    }
+
+    private func finishMetadata(for peripheral: CBPeripheral) {
+        if metadataScan.finish(peripheral.identifier), !keepsMonitoringConnection(peripheral) {
+            centralManager.cancelPeripheralConnection(peripheral)
+        }
+    }
+
+    private func endMetadataScan() {
+        for id in metadataScan.pending.keys {
+            if let device = discoveredDevices[id] {
+                finishMetadata(for: device.peripheral)
+            }
+        }
+        metadataScan = ProximityMetadataScan()
     }
 
     private func scanForPeripherals() {
@@ -160,9 +179,8 @@ final class ProximityBluetoothController: NSObject, ProximityBluetoothControllin
         }
         guard !expiredIDs.isEmpty else { return }
         for id in expiredIDs {
-            if let peripheral = discoveredDevices[id]?.peripheral,
-               peripheral !== monitoredPeripheral {
-                centralManager.cancelPeripheralConnection(peripheral)
+            if let device = discoveredDevices[id] {
+                finishMetadata(for: device.peripheral)
             }
             discoveredDevices.removeValue(forKey: id)
         }
@@ -194,22 +212,26 @@ final class ProximityBluetoothController: NSObject, ProximityBluetoothControllin
         guard monitoredPeripheral.state == .disconnected else { return }
 
         centralManager.connect(monitoredPeripheral, options: nil)
+        scheduleConnectionTimeout(for: monitoredPeripheral, after: .seconds(60))
+    }
+
+    private func scheduleConnectionTimeout(for peripheral: CBPeripheral, after delay: Duration) {
         connectionTask?.cancel()
-        connectionTask = Task { @MainActor [weak self, weak monitoredPeripheral] in
-            try? await Task.sleep(for: .seconds(60))
-            guard let self,
-                  let monitoredPeripheral,
-                  !Task.isCancelled,
-                  monitoredPeripheral.state == .connecting else {
+        connectionTask = Task { @MainActor [weak self, weak peripheral] in
+            try? await Task.sleep(for: delay)
+            guard let self, let peripheral, !Task.isCancelled, peripheral === self.monitoredPeripheral,
+                  peripheral.state == .connecting || (peripheral.state == .connected && self.activeModeTask == nil) else {
                 return
             }
-            self.centralManager.cancelPeripheralConnection(monitoredPeripheral)
+            self.centralManager.cancelPeripheralConnection(peripheral)
         }
     }
 
     private func enterActiveMode(for peripheral: CBPeripheral) {
         guard activeModeTask == nil, !configuration.passiveMode else { return }
 
+        connectionTask?.cancel()
+        connectionTask = nil
         if !scanMode, centralManager.state == .poweredOn {
             centralManager.stopScan()
         }
@@ -223,7 +245,7 @@ final class ProximityBluetoothController: NSObject, ProximityBluetoothControllin
                 }
 
                 if let lastActiveReadAt = self.lastActiveReadAt,
-                   Date().timeIntervalSince(lastActiveReadAt) > 10 {
+                   Date().timeIntervalSince(lastActiveReadAt) > Self.activeReadTimeout {
                     self.centralManager.cancelPeripheralConnection(peripheral)
                     self.leaveActiveMode()
                     self.reconcileScanning()
@@ -240,6 +262,8 @@ final class ProximityBluetoothController: NSObject, ProximityBluetoothControllin
     }
 
     private func leaveActiveMode() {
+        connectionTask?.cancel()
+        connectionTask = nil
         activeModeTask?.cancel()
         activeModeTask = nil
         lastActiveReadAt = nil
@@ -282,6 +306,9 @@ final class ProximityBluetoothController: NSObject, ProximityBluetoothControllin
             advertisedName: advertisementData[CBAdvertisementDataLocalNameKey] as? String,
             advertisementData: advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data
         )
+        if let information = metadataScan.information[peripheral.identifier] {
+            device.information = information
+        }
         discoveredDevices[peripheral.identifier] = device
         return device
     }
@@ -304,6 +331,7 @@ extension ProximityBluetoothController: CBCentralManagerDelegate {
         if central.state == .poweredOn {
             reconcileScanning()
         } else {
+            metadataScan = ProximityMetadataScan()
             leaveActiveMode()
             detector.reset(at: Date(), present: false)
             eventHandler?(.signal(rssi: nil, active: false))
@@ -316,7 +344,7 @@ extension ProximityBluetoothController: CBCentralManagerDelegate {
         advertisementData: [String: Any],
         rssi RSSI: NSNumber
     ) {
-        let rssi = RSSI.intValue > 0 ? 0 : RSSI.intValue
+        guard let rssi = ProximityPresenceDetector.validRSSI(RSSI.intValue) else { return }
 
         if peripheral.identifier == configuration.selectedDeviceID {
             monitoredPeripheral = peripheral
@@ -339,26 +367,35 @@ extension ProximityBluetoothController: CBCentralManagerDelegate {
             return
         }
 
-        _ = device(
+        let device = device(
             for: peripheral,
             advertisementData: advertisementData,
             rssi: rssi
         )
         publishDevices()
 
-        if peripheral.state == .disconnected {
+        guard peripheral.state != .disconnecting,
+              metadataScan.begin(for: peripheral.identifier, known: device.information) else { return }
+        if peripheral.state == .connected {
+            peripheral.delegate = self
+            peripheral.discoverServices([Self.deviceInformation])
+        } else if peripheral.state == .disconnected, !keepsMonitoringConnection(peripheral) {
             central.connect(peripheral, options: nil)
         }
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         peripheral.delegate = self
-        if scanMode {
+        if metadataScan.pending[peripheral.identifier] != nil {
             peripheral.discoverServices([Self.deviceInformation])
+        } else if !keepsMonitoringConnection(peripheral) {
+            central.cancelPeripheralConnection(peripheral)
         }
         if peripheral === monitoredPeripheral, !configuration.passiveMode {
-            connectionTask?.cancel()
-            connectionTask = nil
+            if activeModeTask == nil {
+                // A connected device can stop advertising before it returns its first valid RSSI.
+                scheduleConnectionTimeout(for: peripheral, after: .seconds(Self.activeReadTimeout))
+            }
             peripheral.readRSSI()
         }
     }
@@ -368,6 +405,7 @@ extension ProximityBluetoothController: CBCentralManagerDelegate {
         didFailToConnect peripheral: CBPeripheral,
         error: Error?
     ) {
+        metadataScan.finish(peripheral.identifier)
         if peripheral === monitoredPeripheral {
             leaveActiveMode()
             reconcileScanning()
@@ -379,6 +417,7 @@ extension ProximityBluetoothController: CBCentralManagerDelegate {
         didDisconnectPeripheral peripheral: CBPeripheral,
         error: Error?
     ) {
+        metadataScan.finish(peripheral.identifier)
         if peripheral === monitoredPeripheral {
             leaveActiveMode()
             reconcileScanning()
@@ -388,20 +427,21 @@ extension ProximityBluetoothController: CBCentralManagerDelegate {
 
 extension ProximityBluetoothController: CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
-        guard peripheral === monitoredPeripheral else { return }
-        let rssi = RSSI.intValue > 0 ? 0 : RSSI.intValue
-        updateMonitoredPeripheral(rssi: rssi)
+        guard peripheral === monitoredPeripheral, keepsMonitoringConnection(peripheral),
+              let rssi = ProximityPresenceDetector.validRSSI(RSSI.intValue, error: error) else { return }
         lastActiveReadAt = Date()
         enterActiveMode(for: peripheral)
+        updateMonitoredPeripheral(rssi: rssi)
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
-        for service in peripheral.services ?? [] where service.uuid == Self.deviceInformation {
-            peripheral.discoverCharacteristics(
-                [Self.manufacturerName, Self.modelName],
-                for: service
-            )
+        guard metadataScan.pending[peripheral.identifier] != nil else { return }
+        guard error == nil,
+              let service = peripheral.services?.first(where: { $0.uuid == Self.deviceInformation }) else {
+            finishMetadata(for: peripheral)
+            return
         }
+        peripheral.discoverCharacteristics([Self.manufacturerName, Self.modelName], for: service)
     }
 
     func peripheral(
@@ -409,9 +449,16 @@ extension ProximityBluetoothController: CBPeripheralDelegate {
         didDiscoverCharacteristicsFor service: CBService,
         error: Error?
     ) {
-        for characteristic in service.characteristics ?? []
-        where characteristic.uuid == Self.manufacturerName
-            || characteristic.uuid == Self.modelName {
+        guard service.uuid == Self.deviceInformation, metadataScan.pending[peripheral.identifier] != nil else { return }
+        let fields = (service.characteristics ?? []).filter {
+            $0.uuid == Self.manufacturerName || $0.uuid == Self.modelName
+        }
+        guard error == nil, !fields.isEmpty else {
+            finishMetadata(for: peripheral)
+            return
+        }
+        metadataScan.expect(Set(fields.map(\.uuid.uuidString)), from: peripheral.identifier)
+        for characteristic in fields {
             peripheral.readValue(for: characteristic)
         }
     }
@@ -421,28 +468,30 @@ extension ProximityBluetoothController: CBPeripheralDelegate {
         didUpdateValueFor characteristic: CBCharacteristic,
         error: Error?
     ) {
-        guard let value = characteristic.value,
-              let text = String(data: value, encoding: .utf8),
-              let device = discoveredDevices[peripheral.identifier] else {
+        let field = characteristic.uuid.uuidString
+        let id = peripheral.identifier
+        guard metadataScan.pending[id]?.contains(field) == true else { return }
+        guard error == nil, let value = characteristic.value,
+              let text = String(data: value, encoding: .utf8), let device = discoveredDevices[id] else {
+            finishMetadata(for: peripheral)
             return
         }
-
         if characteristic.uuid == Self.manufacturerName {
-            device.manufacturer = text
-        } else if characteristic.uuid == Self.modelName {
-            device.model = text
+            device.information.manufacturer = text
+        } else {
+            device.information.model = text
         }
+        metadataScan.remember(device.information, for: id)
         publishDevices()
-
-        if device.manufacturer != nil,
-           device.model != nil,
-           peripheral !== monitoredPeripheral {
-            centralManager.cancelPeripheralConnection(peripheral)
+        if metadataScan.receivedLastField(field, from: id) {
+            finishMetadata(for: peripheral)
         }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didModifyServices invalidatedServices: [CBService]) {
-        peripheral.discoverServices([Self.deviceInformation])
+        if invalidatedServices.contains(where: { $0.uuid == Self.deviceInformation }) {
+            finishMetadata(for: peripheral)
+        }
     }
 
     func peripheralDidUpdateName(_ peripheral: CBPeripheral) {
@@ -458,8 +507,7 @@ private final class InternalDevice {
     var rssi: Int
     var advertisedName: String?
     var advertisementData: Data?
-    var manufacturer: String?
-    var model: String?
+    var information = ProximityMetadataScan.DeviceInformation()
     var lastSeenAt = Date()
 
     init(
@@ -490,8 +538,8 @@ private final class InternalDevice {
             id: id,
             advertisedName: advertisedName,
             peripheralName: peripheral.name,
-            manufacturer: manufacturer,
-            model: model,
+            manufacturer: information.manufacturer,
+            model: information.model,
             beaconDescription: beaconDescription
         )
     }

@@ -128,12 +128,7 @@ final class ProximitySystemController: NSObject, ProximitySystemControlling {
     }
 
     func storePassword(_ password: String) throws {
-        var query = keychainQuery
-        SecItemDelete(query as CFDictionary)
-        query[String(kSecAttrLabel)] = "随想蓝牙解锁密码"
-        query[String(kSecValueData)] = Data(password.utf8)
-
-        let status = SecItemAdd(query as CFDictionary, nil)
+        let status = ProximityPasswordItem.save(password, matching: keychainQuery)
         guard status == errSecSuccess else {
             throw ProximitySystemError.keychain(status)
         }
@@ -367,6 +362,7 @@ enum ProximitySystemEvent: Sendable {
     case displayWake
     case systemSleep
     case systemWake
+    case screenLocked
     case screenUnlocked
     case screensaverStarted
     case screensaverStopped
@@ -407,6 +403,12 @@ final class ProximitySystemEventMonitor: NSObject {
         let distributedCenter = DistributedNotificationCenter.default()
         distributedCenter.addObserver(
             self,
+            selector: #selector(screenDidLock),
+            name: Notification.Name("com.apple.screenIsLocked"),
+            object: nil
+        )
+        distributedCenter.addObserver(
+            self,
             selector: #selector(screenDidUnlock),
             name: Notification.Name("com.apple.screenIsUnlocked"),
             object: nil
@@ -434,6 +436,7 @@ final class ProximitySystemEventMonitor: NSObject {
     @objc private func displayDidWake() { handler?(.displayWake) }
     @objc private func systemWillSleep() { handler?(.systemSleep) }
     @objc private func systemDidWake() { handler?(.systemWake) }
+    @objc private func screenDidLock() { handler?(.screenLocked) }
     @objc private func screenDidUnlock() { handler?(.screenUnlocked) }
     @objc private func screensaverDidStart() { handler?(.screensaverStarted) }
     @objc private func screensaverDidStop() { handler?(.screensaverStopped) }

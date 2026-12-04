@@ -70,10 +70,7 @@ struct IntelligenceIsolationTests {
         #expect(environment.transport.requests.count == 1)
     }
 
-    @Test func searchesAllModelsByDisplayNameAndIDInScoreOrder() async throws {
-        let environment = try IsolatedTestEnvironment()
-        defer { environment.close() }
-        environment.transport.respond(with: Data("""
+    private static let rankedModels = Data("""
             {
               "displayNames": {"ref-a": "GPT-6.2 Sol", "ref-b": "GPT-6.2 Astra"},
               "snapshot": {
@@ -88,7 +85,12 @@ struct IntelligenceIsolationTests {
                 ]
               }
             }
-            """.utf8))
+            """.utf8)
+
+    @Test func searchesAllModelsByDisplayNameAndIDInScoreOrder() async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        environment.transport.respond(with: Self.rankedModels)
         let store = environment.makeIntelligenceStore()
         await store.refresh()
 
@@ -98,6 +100,51 @@ struct IntelligenceIsolationTests {
         #expect(store.modelNames(matching: "26g").isEmpty)
         #expect(store.modelNames(matching: " \n ") == ["ref-b", "ref-a"])
         #expect(store.selectedPointIDs == ["astra-max"])
+    }
+
+    @Test func menuGroupsFollowFullRankingEvenWhenTheBestConfigurationIsUnchecked() async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        environment.transport.respond(with: Self.rankedModels)
+        let store = environment.makeIntelligenceStore()
+        await store.refresh()
+        store.selectTopPoints()
+        #expect(store.selectedModelGroups.map { $0.points.map(\.id) } == [["astra-max", "astra-low"], ["sol-high"]])
+
+        let best = try #require(store.points.first)
+        store.setSelected(false, point: best)
+        #expect(store.selectedPoints.map(\.id) == ["sol-high", "astra-low"])
+        #expect(store.selectedModelGroups.map(\.id) == ["ref-b", "ref-a"])
+        #expect(store.selectedModelGroups.map { $0.points.map(\.id) } == [["astra-low"], ["sol-high"]])
+    }
+
+    @Test(arguments: [false, true])
+    func emptySnapshotKeepsSelectionsAcrossRestartUnlessExplicitlyCleared(clearWhileEmpty: Bool) async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let store = environment.makeIntelligenceStore()
+        await store.refresh()
+        store.selectTopPoints()
+        let originalIDs = store.selectedPointIDs
+        #expect(originalIDs.count == 3)
+        environment.transport.respond(with: Data("""
+            {"snapshot":{"batch_id":"bots-only","published_at":"2026-12-01T12:00:00Z","entries":[
+              {"candidate_id":"bot","model_id":"bot","reasoning_effort":"high","connection_id":"test",
+               "score_policy":"five-axis","product_kind":"bot"}
+            ]}}
+            """.utf8))
+        await store.refresh()
+        let reopened = environment.makeIntelligenceStore()
+        #expect(reopened.batchID == "bots-only")
+        #expect(reopened.points.isEmpty && reopened.selectedModelGroups.isEmpty)
+        #expect(reopened.selectedPointIDs == originalIDs)
+        if clearWhileEmpty { reopened.clearSelection() }
+
+        let restored = environment.makeIntelligenceStore()
+        environment.transport.respond(with: SyntheticTransport.overview)
+        await restored.refresh()
+        #expect(restored.selectedPointIDs == (clearWhileEmpty ? [] : originalIDs))
+        #expect(Set(restored.selectedPoints.map(\.id)) == restored.selectedPointIDs)
     }
 
     @Test func automaticRefreshOnlyContinuesWhenControlledTimeAdvances() async throws {

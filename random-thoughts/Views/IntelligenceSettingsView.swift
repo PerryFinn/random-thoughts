@@ -85,7 +85,11 @@ struct IntelligenceSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
-                if let updatedAt = store.sourceUpdatedAt {
+                if let warning = store.cachedDataWarning {
+                    Text(warning)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if let updatedAt = store.sourceUpdatedAt {
                     Text("发布于 \(Self.formatSourceUpdatedAt(updatedAt))")
                         .font(.caption)
                         .foregroundStyle(.secondary)

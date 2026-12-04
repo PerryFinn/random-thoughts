@@ -12,8 +12,8 @@ let package = Package(
             name: "random_thoughts",
             path: "random-thoughts",
             exclude: [
-                "App", "Assets.xcassets", "Previews", "Models/ProximityModels.swift",
-                "Services/ProximityBluetoothController.swift", "Services/ProximityPresenceDetector.swift",
+                "App", "Assets.xcassets", "Previews",
+                "Services/ProximityBluetoothController.swift",
                 "Services/ProximitySystemController.swift", "Stores/ProximityLockStore.swift",
                 "Stores/ProximityDevicePickerState.swift", "Support/AppleDeviceNames.swift",
                 "Support/AppLifecycleDelegate.swift", "Support/ProximityDeviceNameResolver.swift",
@@ -24,7 +24,11 @@ let package = Package(
             ],
             sources: [
                 "Models/IntelligencePoint.swift",
+                "Models/ProximityModels.swift",
                 "Services/IntelligenceService.swift",
+                "Services/ProximityMetadataScan.swift",
+                "Services/ProximityPasswordItem.swift",
+                "Services/ProximityPresenceDetector.swift",
                 "Stores/IntelligenceStore.swift",
                 "Support/AppMenuCommands.swift",
                 "Support/AppTelemetry.swift",
@@ -32,6 +36,7 @@ let package = Package(
                 "Views/IntelligenceDetailView.swift",
                 "Views/IntelligenceSettingsView.swift",
                 "Views/ModelEffortTable.swift",
+                "Views/ProximityDeviceControls.swift",
                 "Views/SettingsView.swift"
             ],
             swiftSettings: [.defaultIsolation(MainActor.self)]

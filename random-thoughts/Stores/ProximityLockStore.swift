@@ -40,7 +40,9 @@ final class ProximityLockStore {
     @ObservationIgnored private var inScreensaver = false
     @ObservationIgnored private var manualLock = false
     @ObservationIgnored private var nowPlayingWasPlaying = false
-    @ObservationIgnored private var unlockedAt = Date.distantPast
+    @ObservationIgnored private var unlockCycle = ProximityScreenUnlockPolicy()
+    @ObservationIgnored private var unlockConfirmationTask: Task<Void, Never>?
+    @ObservationIgnored private var playbackResumeTask: Task<Void, Never>?
 
     private enum Keys {
         static let configuration = "proximity.configuration.v1"
@@ -177,11 +179,7 @@ final class ProximityLockStore {
         refreshSecurityState()
         checkForUpdatesIfNeeded()
 
-        if configuration.selectedDeviceID != nil,
-           configuration.unlockRSSI != nil,
-           !hasPassword {
-            promptForPassword()
-        }
+        promptForPasswordIfNeeded()
 
         AppTelemetry.proximity.info("Proximity lock module started")
     }
@@ -204,7 +202,7 @@ final class ProximityLockStore {
                 wakeTask = nil
             }
         }
-        if configuration.unlockRSSI == nil {
+        if configuration.unlockRSSI == nil || configuration.wakeWithoutUnlocking {
             cancelPendingUnlock()
         }
         if configuration.selectedDeviceID != nil,
@@ -230,9 +228,7 @@ final class ProximityLockStore {
         defaults.set(selection.reportedName, forKey: Keys.selectedDeviceReportedName)
         updateConfiguration(updated)
 
-        if configuration.unlockRSSI != nil, !hasPassword {
-            promptForPassword()
-        }
+        promptForPasswordIfNeeded()
     }
 
     func stopMonitoring() {
@@ -289,6 +285,12 @@ final class ProximityLockStore {
         setPassword(password)
     }
 
+    private func promptForPasswordIfNeeded() {
+        if ProximityAutomaticUnlockPolicy.shouldPromptForPassword(configuration: configuration, hasPassword: hasPassword) {
+            promptForPassword()
+        }
+    }
+
     func setPassword(_ password: String) {
         guard !password.isEmpty else { return }
         do {
@@ -342,7 +344,7 @@ final class ProximityLockStore {
         case .state(let state):
             let previousState = bluetoothState
             bluetoothState = state
-            if state == .poweredOff, previousState != .poweredOff {
+            if state == .poweredOff, previousState != .poweredOff, configuration.selectedDeviceID != nil {
                 systemController.presentBluetoothPowerWarning()
             } else if state == .unauthorized {
                 lastError = "随想没有蓝牙访问权限，请在系统设置的隐私与安全性中允许访问。"
@@ -374,7 +376,7 @@ final class ProximityLockStore {
         deviceAliases[id.uuidString]
     }
 
-    private var selectedDeviceReportedName: String? {
+    var selectedDeviceReportedName: String? {
         selectedDevice?.name
             ?? defaults.string(forKey: Keys.selectedDeviceReportedName)
     }
@@ -495,13 +497,8 @@ final class ProximityLockStore {
                       self.systemController.isAccessibilityTrusted else {
                     return
                 }
-                self.unlockedAt = Date()
+                self.unlockCycle.passwordEntered(at: Date())
                 self.systemController.enterPassword(password)
-                self.resumeNowPlayingIfNeeded()
-                self.systemController.runEventScript(
-                    argument: "unlocked",
-                    rssi: self.latestRSSI
-                )
                 AppTelemetry.proximity.info("Unlock keystrokes posted")
             } catch {
                 self.lastError = error.localizedDescription
@@ -518,15 +515,15 @@ final class ProximityLockStore {
 
     private func resumeNowPlayingIfNeeded() {
         guard configuration.pauseNowPlaying, nowPlayingWasPlaying else { return }
-        Task { @MainActor [weak self] in
+        playbackResumeTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(500))
-            guard let self, !Task.isCancelled else { return }
+            guard let self, !Task.isCancelled, !self.systemController.isScreenLocked else { return }
             self.systemController.resumeNowPlaying()
             self.nowPlayingWasPlaying = false
         }
     }
 
-    private func handleSystemEvent(_ event: ProximitySystemEvent) {
+    func handleSystemEvent(_ event: ProximitySystemEvent) {
         switch event {
         case .displaySleep:
             cancelPendingUnlock()
@@ -550,8 +547,29 @@ final class ProximityLockStore {
                 self.tryUnlockScreen()
             }
 
+        case .screenLocked:
+            unlockConfirmationTask?.cancel()
+            unlockConfirmationTask = nil
+            playbackResumeTask?.cancel()
+            unlockCycle.screenDidLock()
+
         case .screenUnlocked:
-            handleScreenUnlocked()
+            let receivedAt = Date()
+            cancelPendingUnlock()
+            if systemController.isScreenLocked {
+                guard unlockConfirmationTask == nil else { return }
+                // The session dictionary can lag the distributed notification.
+                unlockConfirmationTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(2))
+                    guard let self, !Task.isCancelled else { return }
+                    self.unlockConfirmationTask = nil
+                    self.confirmScreenUnlock(receivedAt: receivedAt)
+                }
+            } else {
+                unlockConfirmationTask?.cancel()
+                unlockConfirmationTask = nil
+                confirmScreenUnlock(receivedAt: receivedAt)
+            }
 
         case .screensaverStarted:
             inScreensaver = true
@@ -561,27 +579,16 @@ final class ProximityLockStore {
         }
     }
 
-    private func handleScreenUnlocked() {
-        cancelPendingUnlock()
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(2))
-            guard let self, !Task.isCancelled else { return }
-            let actions = ProximityScreenUnlockPolicy.actions(
-                elapsedSinceAutomaticUnlock: Date().timeIntervalSince(self.unlockedAt),
-                automaticUnlockEnabled: ProximityAutomaticUnlockPolicy.isEnabled(
-                    configuration: self.configuration
-                )
-            )
-            if actions.shouldRunIntrudedScript {
-                self.systemController.runEventScript(
-                    argument: "intruded",
-                    rssi: self.latestRSSI
-                )
-            }
-            if actions.shouldResumePlayback {
-                self.resumeNowPlayingIfNeeded()
-            }
+    private func confirmScreenUnlock(receivedAt: Date) {
+        guard let method = unlockCycle.confirm(at: receivedAt, isScreenLocked: systemController.isScreenLocked) else {
+            return
         }
+        if method == .automatic {
+            systemController.runEventScript(argument: "unlocked", rssi: latestRSSI)
+        } else if ProximityAutomaticUnlockPolicy.isEnabled(configuration: configuration) {
+            systemController.runEventScript(argument: "intruded", rssi: latestRSSI)
+        }
+        resumeNowPlayingIfNeeded()
         manualLock = false
         checkForUpdatesIfNeeded()
     }

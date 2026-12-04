@@ -227,6 +227,111 @@ struct SettingsLayoutTests {
         #expect(try visibleModels() == ["Astra", "Sol", "Tie", "Opus", "Unscored"])
     }
 
+    @Test func settingsExplainsCachedDataUntilARefreshSucceeds() async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let store = environment.makeIntelligenceStore()
+        await store.refresh()
+        let window = makeWindow(
+            hosting: IntelligenceSettingsView(store: store).environment(\.accessibilityEnabled, true),
+            size: NSSize(width: 640, height: 620)
+        )
+        defer { window.contentView = nil }
+        let host = try #require(window.contentView)
+        let date = try #require(store.sourceUpdatedAt)
+        let published = "发布于 \(IntelligenceSettingsView.formatSourceUpdatedAt(date))"
+        let warning = "更新失败，正在显示缓存"
+        #expect(accessibleElement(published, in: host) != nil)
+        environment.transport.fail()
+        await store.refresh()
+        host.layoutSubtreeIfNeeded()
+        #expect(accessibleElement(warning, in: host) != nil)
+        #expect(accessibleElement(published, in: host) == nil)
+        environment.transport.respond(with: SyntheticTransport.overview)
+        await store.refresh()
+        host.layoutSubtreeIfNeeded()
+        #expect(accessibleElement(warning, in: host) == nil)
+        #expect(accessibleElement(published, in: host) != nil)
+    }
+
+    @Test func settingsOffersRetryWhenTheFirstRefreshFails() async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let store = environment.makeIntelligenceStore()
+        environment.transport.fail()
+        await store.refresh()
+        let error = try #require(store.errorMessage)
+        let window = makeWindow(
+            hosting: IntelligenceSettingsView(store: store).environment(\.accessibilityEnabled, true),
+            size: NSSize(width: 640, height: 620)
+        )
+        defer { window.contentView = nil }
+        let host = try #require(window.contentView)
+        #expect(accessibleElement(error, in: host) != nil)
+        #expect(accessibleElement("重试", in: host) != nil)
+        #expect(accessibleElement("更新失败，正在显示缓存", in: host) == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func longDeviceNameLeavesRenameAndStopVisible(hasAlias: Bool) throws {
+        let original = "测试用蓝牙设备"
+        let name = hasAlias ? String(repeating: "很长的设备别名", count: 12) : original
+        let width: CGFloat = 560
+        var renameCount = 0
+        let form = Form {
+            Section("监控设备") {
+                ProximityDeviceControls(
+                    hasSelection: true, displayName: name, reportedName: original,
+                    choose: {}, rename: { renameCount += 1 }, stop: {}
+                )
+            }
+        }
+        .formStyle(.grouped)
+        .environment(\.accessibilityEnabled, true)
+        let window = makeWindow(hosting: form, size: NSSize(width: width, height: 150))
+        defer { window.contentView = nil }
+        let host = try #require(window.contentView)
+        let nameElement = try #require(accessibleElement(name, in: host))
+        let originalElement = accessibleElement("设备原名：\(original)", in: host)
+        #expect((originalElement != nil) == hasAlias)
+        var namesFrame = nameElement.accessibilityFrame()
+        if let originalElement { namesFrame = namesFrame.union(originalElement.accessibilityFrame()) }
+        let bounds = window.convertToScreen(host.convert(host.bounds, to: nil))
+        // The grouped form exposes SwiftUI buttons through the scroll view's hit testing.
+        var buttons: [String: AnyObject] = [:]
+        for x in stride(from: bounds.minX, through: bounds.maxX, by: 8) {
+            guard let hit = host.accessibilityHitTest(NSPoint(x: x, y: namesFrame.midY)) else { continue }
+            let element = hit as AnyObject
+            let role: (() -> NSAccessibility.Role?)? = element.accessibilityRole
+            let label: (() -> String?)? = element.accessibilityLabel
+            if role?() == .button, let title = label?() { buttons[title] = element }
+        }
+        var lastEdge = bounds.minX
+        for label in ["更换…", "重命名…", "停止监控"] {
+            let button = try #require(buttons[label])
+            let frame: CGRect = button.accessibilityFrame()
+            #expect(!frame.isEmpty && bounds.contains(frame))
+            #expect(frame.minX >= lastEdge)
+            lastEdge = frame.maxX
+        }
+        let renameButton = try #require(buttons["重命名…"])
+        let press: (() -> Bool)? = renameButton.accessibilityPerformPress
+        #expect(press?() == true)
+        #expect(renameCount == 1)
+    }
+
+    private func accessibleElement(_ text: String, in element: AnyObject) -> AnyObject? {
+        let readValue: (() -> Any?)? = element.accessibilityValue
+        let readLabel: (() -> String?)? = element.accessibilityLabel
+        let readTitle: (() -> String?)? = element.accessibilityTitle
+        if readValue?() as? String == text || readLabel?() == text || readTitle?() == text { return element }
+        let readChildren: (() -> [Any]?)? = element.accessibilityChildren
+        for child in readChildren?() ?? [] {
+            if let match = accessibleElement(text, in: child as AnyObject) { return match }
+        }
+        return nil
+    }
+
     private func accessibleElements(with role: NSAccessibility.Role, in element: AnyObject) -> [AnyObject] {
         let readRole: (() -> NSAccessibility.Role?)? = element.accessibilityRole
         if readRole?() == role { return [element] }
@@ -239,8 +344,7 @@ struct SettingsLayoutTests {
         return view.subviews.lazy.compactMap { firstSubview(of: type, in: $0) }.first
     }
 
-    private func makeWindow(hosting settings: some View) -> NSWindow {
-        let size = SettingsView.windowSize
+    private func makeWindow(hosting settings: some View, size: NSSize = SettingsView.windowSize) -> NSWindow {
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: SettingsView.windowStyleMask, backing: .buffered, defer: true

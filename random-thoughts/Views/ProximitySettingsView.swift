@@ -54,43 +54,17 @@ struct ProximitySettingsView: View {
 
     private var deviceSection: some View {
         Section {
-            LabeledContent("当前设备") {
-                HStack(spacing: 8) {
-                    Text(store.selectedDeviceName ?? "未选择设备")
-                        .foregroundStyle(
-                            store.configuration.selectedDeviceID == nil
-                                ? .secondary
-                                : .primary
-                        )
-                        .lineLimit(1)
-
-                    Button(store.configuration.selectedDeviceID == nil ? "选择…" : "更换…") {
-                        devicePickerPresented = true
-                    }
-                    .pointerStyle(.link)
-
-                    if store.configuration.selectedDeviceID != nil {
-                        Button("停止监控", role: .destructive) {
-                            store.stopMonitoring()
-                        }
-                        .pointerStyle(.link)
-                    }
-                }
-            }
-
-            if store.configuration.selectedDeviceID != nil {
-                LabeledContent("显示名称") {
-                    HStack(spacing: 8) {
-                        Text(store.selectedDeviceName ?? "未知蓝牙设备")
-                            .foregroundStyle(.secondary)
-                        Button("重命名…") {
-                            aliasDraft = store.selectedDeviceName ?? ""
-                            aliasEditorPresented = true
-                        }
-                        .pointerStyle(.link)
-                    }
-                }
-            }
+            ProximityDeviceControls(
+                hasSelection: store.configuration.selectedDeviceID != nil,
+                displayName: store.selectedDeviceName,
+                reportedName: store.selectedDeviceReportedName,
+                choose: { devicePickerPresented = true },
+                rename: {
+                    aliasDraft = store.selectedDeviceName ?? ""
+                    aliasEditorPresented = true
+                },
+                stop: store.stopMonitoring
+            )
 
             LabeledContent("当前状态") {
                 Label(store.statusText, systemImage: store.statusSystemImage)

@@ -54,23 +54,24 @@ struct MenuBarPanel: View {
     }
 
     private var overview: some View {
-        VStack(spacing: 12) {
+        let groups = store.selectedModelGroups
+        return VStack(spacing: 12) {
             header
 
             if store.points.isEmpty {
                 loadingState
-            } else if store.selectedPoints.isEmpty {
+            } else if groups.isEmpty {
                 emptySelectionState
             } else {
                 ScrollView(.vertical) {
                     GlassEffectContainer(spacing: Layout.cardSpacing) {
                         VStack(alignment: .leading, spacing: Layout.groupSpacing) {
-                            ForEach(selectedModelNames, id: \.self) { model in
+                            ForEach(groups) { group in
                                 VStack(alignment: .leading, spacing: Layout.headerSpacing) {
-                                    modelGroupHeader(for: model)
+                                    modelGroupHeader(for: group.id)
 
                                     LazyVGrid(columns: gridColumns, spacing: Layout.cardSpacing) {
-                                        ForEach(selectedPoints(for: model)) { point in
+                                        ForEach(group.points) { point in
                                             Button {
                                                 showDetail(for: point)
                                             } label: {
@@ -94,7 +95,7 @@ struct MenuBarPanel: View {
                     .padding(.vertical, 1)
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .frame(height: min(cardContentHeight, Layout.maximumCardAreaHeight))
+                .frame(height: min(cardContentHeight(for: groups), Layout.maximumCardAreaHeight))
             }
 
             footer
@@ -240,7 +241,7 @@ struct MenuBarPanel: View {
 
     private var statusText: String {
         if store.errorMessage != nil {
-            return store.points.isEmpty ? "更新失败" : "更新失败，正在显示缓存"
+            return store.cachedDataWarning ?? "更新失败"
         }
 
         if let updatedAt = store.sourceUpdatedAt {
@@ -257,9 +258,9 @@ struct MenuBarPanel: View {
         ]
     }
 
-    private var cardContentHeight: CGFloat {
-        let groupHeights = selectedModelNames.map { model in
-            let pointCount = selectedPoints(for: model).count
+    private func cardContentHeight(for groups: [IntelligenceStore.SelectedModelGroup]) -> CGFloat {
+        let groupHeights = groups.map { group in
+            let pointCount = group.points.count
             let rowCount = CGFloat((pointCount + Layout.columnCount - 1) / Layout.columnCount)
             let gridHeight = rowCount * IntelligenceCard.minimumHeight
                 + max(0, rowCount - 1) * Layout.cardSpacing
@@ -269,14 +270,6 @@ struct MenuBarPanel: View {
         return groupHeights.reduce(0, +)
             + CGFloat(max(0, groupHeights.count - 1)) * Layout.groupSpacing
             + 2
-    }
-
-    private var selectedModelNames: [String] {
-        store.modelNames.filter { !selectedPoints(for: $0).isEmpty }
-    }
-
-    private func selectedPoints(for model: String) -> [IntelligencePoint] {
-        store.selectedPoints.filter { $0.model == model }
     }
 
     private func modelGroupHeader(for model: String) -> some View {
