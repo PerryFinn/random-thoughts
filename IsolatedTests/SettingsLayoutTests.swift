@@ -161,6 +161,79 @@ struct SettingsLayoutTests {
         }
     }
 
+    @Test(arguments: [1, 2])
+    func modelTableScrollerAdvancesNearTheBottom(lastRowChannelCount: Int) async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let modelCount = 40
+        let store = try await makeScrollTestStore(
+            in: environment, modelCount: modelCount, lastRowChannelCount: lastRowChannelCount
+        )
+        let window = makeWindow(hosting: IntelligenceSettingsView(store: store), size: NSSize(width: 640, height: 440))
+        defer { window.contentView = nil }
+        let host = try #require(window.contentView)
+        let table = try #require(firstSubview(of: NSTableView.self, in: host))
+        let scroll = try #require(table.enclosingScrollView)
+        let scroller = try #require(scroll.verticalScroller)
+        let clip = scroll.contentView
+        if lastRowChannelCount > 1 {
+            #expect(table.rect(ofRow: modelCount - 1).height > table.rect(ofRow: 0).height)
+        }
+        table.scrollRowToVisible(modelCount - 8)
+        host.layoutSubtreeIfNeeded()
+        let start = scroller.doubleValue
+        var largestStepBack = 0.0
+        for _ in 0..<400 {
+            let before = scroller.doubleValue
+            let next = clip.bounds.offsetBy(dx: 0, dy: 1)
+            clip.scroll(to: clip.constrainBoundsRect(next).origin)
+            scroll.reflectScrolledClipView(clip)
+            host.layoutSubtreeIfNeeded()
+            largestStepBack = max(largestStepBack, before - scroller.doubleValue)
+            if scroller.doubleValue == 1 { break }
+        }
+        #expect(start < 0.9 && scroller.doubleValue > 0.99)
+        #expect(largestStepBack == 0)
+    }
+
+    @Test func scrolledCheckboxTracksTheDisplayedModelAndSelectionLimit() async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let modelCount = 40
+        let last = modelCount - 1
+        let store = try await makeScrollTestStore(in: environment, modelCount: modelCount)
+        let window = makeWindow(hosting: IntelligenceSettingsView(store: store))
+        defer { window.contentView = nil }
+        let host = try #require(window.contentView)
+        let table = try #require(firstSubview(of: NSTableView.self, in: host))
+        let clip = try #require(table.enclosingScrollView?.contentView)
+        func checkbox(in row: Int) throws -> NSButton {
+            let cell = try #require(table.view(atColumn: 1, row: row, makeIfNecessary: true))
+            return try #require(firstSubview(of: NSButton.self, in: cell))
+        }
+
+        store.selectTopPoints()
+        host.layoutSubtreeIfNeeded()
+        table.scrollRowToVisible(last)
+        host.layoutSubtreeIfNeeded()
+        let button = try checkbox(in: last)
+        let position = clip.bounds.origin
+        #expect(!button.isEnabled && button.state == .off)
+
+        store.clearSelection()
+        host.layoutSubtreeIfNeeded()
+        #expect(button.isEnabled && clip.bounds.origin == position)
+        button.performClick(nil)
+        #expect(store.selectedPointIDs == ["\(last)-0"])
+
+        table.scrollRowToVisible(0)
+        host.layoutSubtreeIfNeeded()
+        #expect(try checkbox(in: 0).state == .off)
+        table.scrollRowToVisible(last)
+        host.layoutSubtreeIfNeeded()
+        #expect(try checkbox(in: last).state == .on)
+    }
+
     @Test func showsAndSelectsEachChannelInOneEffortCell() async throws {
         let environment = try IsolatedTestEnvironment()
         defer { environment.close() }
@@ -174,12 +247,23 @@ struct SettingsLayoutTests {
         #expect(table.numberOfRows == 1)
         #expect(table.tableColumns.map(\.title) == ["模型 / 综合分", "max", "high"])
         let cell = try #require(table.view(atColumn: 1, row: 0, makeIfNecessary: true))
+        let caption = try #require(firstSubview(of: NSTextField.self, in: cell))
+        let captionSize = try #require(caption.cell?.cellSize)
+        #expect(caption.stringValue == "route-b" && caption.bounds.width >= captionSize.width)
+        let center = NSPoint(x: caption.bounds.midX, y: caption.bounds.midY)
+        #expect(cell.hitTest(caption.convert(center, to: cell.superview)) is NSButton)
+
         let boxes = accessibleElements(with: .checkBox, in: cell)
         let labels = boxes.compactMap { element in
             let readLabel: (() -> String?)? = element.accessibilityLabel
             return readLabel?()
         }
         #expect(labels == ["Synthetic，max · route-b，综合分 87.75", "Synthetic，max · route-a，综合分 暂无"])
+        let values = boxes.compactMap { element in
+            let readValue: (() -> Any?)? = element.accessibilityValue
+            return (readValue?() as? NSNumber)?.intValue
+        }
+        #expect(values == [1, 0])
 
         let frames = boxes.compactMap { element in
             let readFrame: (() -> NSRect)? = element.accessibilityFrame
@@ -242,6 +326,10 @@ struct SettingsLayoutTests {
         #expect(try visibleModels() == original)
         let high = try #require(table.tableColumns.first { $0.title == "high" })
         let max = try #require(table.tableColumns.first { $0.title == "max" })
+        let empty = try #require(table.view(
+            atColumn: table.column(withIdentifier: high.identifier), row: 0, makeIfNecessary: true
+        ))
+        #expect(accessibleElement("无此档位", in: empty) != nil)
         try applyHeaderSort(high)
         #expect(table.sortDescriptors.first?.ascending == false)
         #expect(try visibleModels() == ["Astra", "Sol", "Tie", "Opus", "Unscored"])
@@ -387,6 +475,29 @@ struct SettingsLayoutTests {
     private func firstSubview<V: NSView>(of type: V.Type, in view: NSView) -> V? {
         if let match = view as? V { return match }
         return view.subviews.lazy.compactMap { firstSubview(of: type, in: $0) }.first
+    }
+
+    private func makeScrollTestStore(
+        in environment: IsolatedTestEnvironment, modelCount: Int, lastRowChannelCount: Int = 1
+    ) async throws -> IntelligenceStore {
+        let entries = (0..<modelCount).flatMap { row in
+            let channelCount = row == modelCount - 1 ? lastRowChannelCount : 1
+            return (0..<channelCount).map { channel in
+                IntelligencePoint(
+                    id: "\(row)-\(channel)", model: "model-\(row)", effort: "high", connection: "route-\(channel)",
+                    scorePolicy: "five-axis", productKind: "model", overallScore: Double(modelCount - row),
+                    backendScore: nil, frontendScore: nil, knowledgeScore: nil, aestheticScore: nil, maintainabilityScore: nil
+                )
+            }
+        }
+        let response = IntelligenceResponse(
+            snapshot: .init(batchID: "scroll", publishedAt: "2026-12-05T00:00:00Z", entries: entries),
+            displayNames: nil, effortDisplayNames: nil, hiddenModelIds: nil, qualityScores: nil
+        )
+        environment.transport.respond(with: try JSONEncoder().encode(response))
+        let store = environment.makeIntelligenceStore()
+        await store.refresh()
+        return store
     }
 
     private func makeWindow(hosting settings: some View, size: NSSize = SettingsView.defaultWindowSize) -> NSWindow {
