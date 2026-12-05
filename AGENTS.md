@@ -12,7 +12,7 @@
 
 ### Domain docs
 
-采用单上下文布局：根目录 `CONTEXT.md` 加 `docs/adr/`。详见 `docs/agents/domain.md`。
+采用单上下文布局：根目录 `GLOSSARY.md` 加 `docs/adr/`。详见 `docs/agents/domain.md`。
 
 ## 项目结构与模块组织
 
