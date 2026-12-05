@@ -6,6 +6,12 @@ import Testing
 
 @MainActor
 struct IntelligenceLayoutTests {
+    @Test func emptyModelSelectionIsShorterThanOneCard() {
+        let hostingView = NSHostingView(rootView: MenuBarEmptySelectionView().frame(width: 540))
+
+        #expect(hostingView.fittingSize.height < IntelligenceCard.minimumHeight)
+    }
+
     @Test func metricCardFitsWithoutCreatingAWindow() throws {
         let response = try JSONDecoder().decode(IntelligenceResponse.self, from: SyntheticTransport.overview)
         for point in response.points {

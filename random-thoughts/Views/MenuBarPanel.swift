@@ -61,7 +61,7 @@ struct MenuBarPanel: View {
             if store.points.isEmpty {
                 loadingState
             } else if groups.isEmpty {
-                emptySelectionState
+                MenuBarEmptySelectionView()
             } else {
                 ScrollView(.vertical) {
                     GlassEffectContainer(spacing: Layout.cardSpacing) {
@@ -158,15 +158,6 @@ struct MenuBarPanel: View {
             }
         }
         .frame(maxWidth: .infinity, minHeight: 150)
-    }
-
-    private var emptySelectionState: some View {
-        ContentUnavailableView(
-            "尚未选择模型",
-            systemImage: "checklist.unchecked",
-            description: Text("请在设置中选择要显示的模型配置。")
-        )
-        .frame(height: 160)
     }
 
     private var footer: some View {

@@ -36,6 +36,7 @@ let package = Package(
                 "Views/IntelligenceCard.swift",
                 "Views/IntelligenceDetailView.swift",
                 "Views/IntelligenceSettingsView.swift",
+                "Views/MenuBarEmptySelectionView.swift",
                 "Views/ModelEffortTable.swift",
                 "Views/ProximityDeviceControls.swift",
                 "Views/SettingsView.swift"
