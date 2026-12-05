@@ -45,4 +45,6 @@
 
 ## 提交与拉取请求指南
 
-现有历史偏好简短、祈使式的提交主题，部分提交使用 Conventional Commits 前缀，如 `feat:`。建议保持提交聚焦，例如 `fix: preserve selection limit` 或 `test: cover stale cache decoding`。拉取请求应说明用户可见的变化、列出测试结果、关联相关 Issue，并为菜单面板或“设置”界面变更提供截图。远程数据协议、`Info.plist` 或最低系统版本的改动必须明确标注。
+提交信息遵循 Conventional Commits。使用标准英文类型，后接简短的简体中文描述。描述以动词开头，聚焦本次改动，例如 `fix: 修复模型选择上限` 或 `test: 补充过期缓存解码测试`。
+
+拉取请求应说明用户可见的变化、列出测试结果、关联相关 Issue，并为菜单面板或“设置”界面变更提供截图。远程数据协议、`Info.plist` 或最低系统版本的改动必须明确标注。
