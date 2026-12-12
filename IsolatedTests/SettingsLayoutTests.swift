@@ -196,6 +196,69 @@ struct SettingsLayoutTests {
         #expect(largestStepBack == 0)
     }
 
+    @Test func sortingAndFilteringRevealTheFirstModelWithoutMovingColumns() async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let store = try await makeScrollTestStore(in: environment, modelCount: 60)
+        let window = makeWindow(hosting: IntelligenceSettingsView(store: store), size: NSSize(width: 640, height: 440))
+        defer { window.contentView = nil }
+        let host = try #require(window.contentView)
+        let table = try #require(firstSubview(of: NSTableView.self, in: host))
+        let scroll = try #require(table.enclosingScrollView)
+        let clip = scroll.contentView
+        let column = try #require(table.tableColumns.last)
+        let descending = try #require(column.sortDescriptorPrototype)
+        let ascending = try #require(descending.reversedSortDescriptor as? NSSortDescriptor)
+        column.width = 700
+        host.layoutSubtreeIfNeeded()
+        clip.scroll(to: NSPoint(x: 40, y: clip.bounds.minY))
+        scroll.reflectScrolledClipView(clip)
+        let start = clip.bounds.origin
+        try #require(start.x > 0)
+
+        func scrollToEnd() {
+            table.scrollRowToVisible(table.numberOfRows - 1)
+            host.layoutSubtreeIfNeeded()
+            #expect(clip.bounds.minY > 0)
+        }
+
+        for descriptor in [descending, ascending, descending] {
+            scrollToEnd()
+            table.sortDescriptors = [descriptor]
+            host.layoutSubtreeIfNeeded()
+            #expect(clip.bounds.origin == start)
+        }
+
+        scrollToEnd()
+        let search = try #require(firstSubview(of: NSTextField.self, in: host))
+        try #require(window.makeFirstResponder(search))
+        let editor = try #require(search.currentEditor() as? NSTextView)
+        editor.insertText("1", replacementRange: editor.selectedRange())
+        host.layoutSubtreeIfNeeded()
+        #expect(table.numberOfRows == 15 && clip.bounds.origin == start)
+
+        scrollToEnd()
+        editor.selectAll(nil)
+        editor.deleteBackward(nil)
+        host.layoutSubtreeIfNeeded()
+        #expect(table.numberOfRows == 60 && clip.bounds.origin == start)
+
+        table.scrollRowToVisible(30)
+        host.layoutSubtreeIfNeeded()
+        let position = clip.bounds.origin
+        try #require(position.y > 0)
+        let update = IntelligenceResponse(
+            snapshot: .init(
+                batchID: "next", publishedAt: "2026-12-06T00:00:00Z", entries: Array(store.points.dropLast())
+            ),
+            displayNames: nil, effortDisplayNames: nil, hiddenModelIds: nil, qualityScores: nil
+        )
+        environment.transport.respond(with: try JSONEncoder().encode(update))
+        await store.refresh()
+        host.layoutSubtreeIfNeeded()
+        #expect(table.numberOfRows == 59 && clip.bounds.origin == position)
+    }
+
     @Test func scrolledCheckboxTracksTheDisplayedModelAndSelectionLimit() async throws {
         let environment = try IsolatedTestEnvironment()
         defer { environment.close() }

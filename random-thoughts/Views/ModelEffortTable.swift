@@ -21,6 +21,8 @@ struct ModelEffortTable: View {
 
         ModelTableView(
             rows: sort.map { rows.sorted(using: $0) } ?? rows,
+            modelIDs: modelIDs,
+            batchID: store.batchID,
             efforts: columns,
             store: store,
             selectedIDs: store.selectedPointIDs,
@@ -35,6 +37,8 @@ struct ModelEffortTable: View {
 
 private struct ModelTableView: NSViewRepresentable {
     let rows: [ModelRow]
+    let modelIDs: [String]
+    let batchID: String?
     let efforts: [String]
     let store: IntelligenceStore
     let selectedIDs: Set<String>
@@ -91,6 +95,10 @@ private struct ModelTableView: NSViewRepresentable {
                 // Include offscreen multi-channel rows in the scroll range before they become visible.
                 let tallRows = IndexSet(content.rows.indices.filter { content.rows[$0].channelCount > 1 })
                 if !tallRows.isEmpty { table.noteHeightOfRows(withIndexesChanged: tallRows) }
+                // Within one batch, only filtering changes the list of matching model IDs.
+                if !next.rows.isEmpty, previous.batchID == next.batchID, previous.modelIDs != next.modelIDs {
+                    table.scrollRowToVisible(0)
+                }
             } else if previous.selectedIDs != next.selectedIDs {
                 table.enumerateAvailableRowViews { row, _ in
                     for index in 0..<row.numberOfColumns {
@@ -136,6 +144,7 @@ private struct ModelTableView: NSViewRepresentable {
 
         func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
             guard !isUpdating else { return }
+            if tableView.numberOfRows > 0 { tableView.scrollRowToVisible(0) }
             guard let descriptor = tableView.sortDescriptors.first, let effort = descriptor.key else {
                 content.sort = nil
                 return
