@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct MenuBarHeader: View {
@@ -32,10 +33,41 @@ struct MenuBarHeader: View {
                                 .background(.tint.opacity(0.1), in: Capsule())
                         }
                         .pointerStyle(.link)
+                        .overlay { ResetLinkCursor() }
                         .help("在 Codex Resets 查看重置公告")
                     }
                 }
             }
+        }
+    }
+}
+
+// A menu bar popover can receive mouse events without becoming the key window.
+private struct ResetLinkCursor: NSViewRepresentable {
+    func makeNSView(context: Context) -> CursorView {
+        let view = CursorView()
+        view.clipsToBounds = true
+        view.addTrackingArea(NSTrackingArea(
+            rect: .zero, options: [.inVisibleRect, .activeAlways, .mouseEnteredAndExited],
+            owner: view, userInfo: nil
+        ))
+        return view
+    }
+
+    func updateNSView(_ nsView: CursorView, context: Context) {}
+
+    final class CursorView: NSView {
+        private var isHovered = false {
+            didSet { (isHovered ? NSCursor.pointingHand : .arrow).set() }
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func mouseEntered(with event: NSEvent) { isHovered = true }
+        override func mouseExited(with event: NSEvent) { isHovered = false }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window == nil && isHovered { isHovered = false }
         }
     }
 }

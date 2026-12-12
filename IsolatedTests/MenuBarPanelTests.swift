@@ -43,11 +43,44 @@ struct MenuBarPanelTests {
         #expect(host.fittingSize == size)
         let link = try #require(links().first)
         #expect(link.accessibilityLabel() == "Codex 已安排发放备用额度")
+
+        let linkFrame = window.convertFromScreen(link.accessibilityFrame())
+        func hoverArea(in view: NSView) -> NSTrackingArea? {
+            for area in view.trackingAreas where area.options.contains([.activeAlways, .mouseEnteredAndExited]) {
+                let rect = area.options.contains(.inVisibleRect) ? view.visibleRect : area.rect
+                if view.convert(rect, to: nil) == linkFrame { return area }
+            }
+            return view.subviews.lazy.compactMap { hoverArea(in: $0) }.first
+        }
+        let area = try #require(hoverArea(in: host))
+        let receiver = try #require(area.owner as? NSView)
+        let center = NSPoint(x: linkFrame.midX, y: linkFrame.midY)
+        let button = try #require(host.hitTest(center) as? NSButton)
+        button.performClick(nil)
+        #expect(destination?.absoluteString == "https://codex-resets.com/zh-CN")
+        destination = nil
+        let initialCursor = NSCursor.current
+        defer { initialCursor.set() }
+        func event(_ type: NSEvent.EventType, at point: NSPoint) throws -> NSEvent {
+            try #require(NSEvent.enterExitEvent(
+                with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, trackingNumber: 0, userData: nil
+            ))
+        }
+        NSCursor.arrow.set()
+        receiver.mouseEntered(with: try event(.mouseEntered, at: center))
+        #expect(NSCursor.current == .pointingHand)
+        receiver.mouseExited(with: try event(.mouseExited, at: .zero))
+        #expect(NSCursor.current == .arrow)
+
         let press: (() -> Bool)? = link.accessibilityPerformPress
         _ = press?()
         #expect(destination?.absoluteString == "https://codex-resets.com/zh-CN")
+        receiver.mouseEntered(with: try event(.mouseEntered, at: center))
         store.settings.isEnabled = false
         host.layoutSubtreeIfNeeded()
+        #expect(NSCursor.current == .arrow)
+        #expect(hoverArea(in: host) == nil)
         #expect(links().isEmpty)
         #expect(host.fittingSize == size)
     }
