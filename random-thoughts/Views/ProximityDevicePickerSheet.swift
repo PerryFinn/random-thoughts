@@ -94,12 +94,8 @@ struct ProximityDevicePickerSheet: View {
     @ViewBuilder
     private var deviceList: some View {
         if store.devicePickerEntries.isEmpty {
-            ContentUnavailableView {
-                Label("尚未发现设备", systemImage: "antenna.radiowaves.left.and.right")
-            } description: {
-                Text("请确认设备在附近且蓝牙可被发现。")
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            ProximityDeviceDiscoveryView(state: store.bluetoothState)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if filteredEntries.isEmpty {
             ContentUnavailableView {
                 Label("未找到设备", systemImage: "magnifyingglass")
@@ -204,7 +200,9 @@ struct ProximityDevicePickerSheet: View {
 
             Spacer()
 
-            discoveryStatus
+            if !store.devicePickerEntries.isEmpty {
+                ProximityDeviceDiscoveryView(state: store.bluetoothState, compact: true)
+            }
 
             Button("重新扫描") {
                 store.restartDeviceDiscovery()
@@ -220,29 +218,4 @@ struct ProximityDevicePickerSheet: View {
         }
         .padding(16)
     }
-
-    @ViewBuilder
-    private var discoveryStatus: some View {
-        switch store.bluetoothState {
-        case .poweredOn:
-            HStack(spacing: 6) {
-                ProgressView()
-                    .controlSize(.small)
-                Text("正在扫描…")
-            }
-        case .poweredOff:
-            Label("蓝牙已关闭", systemImage: "bluetooth.slash")
-        case .unauthorized:
-            Label("没有蓝牙权限", systemImage: "exclamationmark.triangle")
-        case .unsupported:
-            Text("不支持蓝牙低功耗")
-        case .resetting, .unknown:
-            HStack(spacing: 6) {
-                ProgressView()
-                    .controlSize(.small)
-                Text("正在准备蓝牙…")
-            }
-        }
-    }
-
 }

@@ -39,6 +39,7 @@ let package = Package(
                 "Views/MenuBarEmptySelectionView.swift",
                 "Views/ModelEffortTable.swift",
                 "Views/ProximityDeviceControls.swift",
+                "Views/ProximityDeviceDiscoveryView.swift",
                 "Views/SettingsView.swift"
             ],
             swiftSettings: [.defaultIsolation(MainActor.self)]
