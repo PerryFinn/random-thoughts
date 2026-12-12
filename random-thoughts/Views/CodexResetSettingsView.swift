@@ -17,6 +17,10 @@ struct CodexResetSettingsView: View {
                 }
                 .disabled(!enabled)
                 .pointerStyle(enabled ? .link : .default)
+            } footer: {
+                if enabled && store.refreshFailed {
+                    Text("更新失败")
+                }
             }
 
             Section {
@@ -34,15 +38,6 @@ struct CodexResetSettingsView: View {
                     .pointerStyle(enabled ? .link : .default)
             }
             .disabled(!enabled)
-
-            LabeledContent("数据来源") {
-                if enabled && store.refreshFailed {
-                    Text("更新失败")
-                        .foregroundStyle(.secondary)
-                }
-                Link("Codex Resets", destination: CodexResetService.source)
-                    .pointerStyle(.link)
-            }
         }
         .formStyle(.grouped)
     }

@@ -439,11 +439,12 @@ struct SettingsLayoutTests {
     }
 
     @Test(arguments: [(15, "15 分钟"), (30, "30 分钟"), (60, "1 小时")])
-    func codexResetControlsFitTheMinimumSettingsWindow(minutes: Int, title: String) throws {
+    func codexResetControlsFitTheMinimumSettingsWindow(minutes: Int, title: String) async throws {
         let environment = try IsolatedTestEnvironment()
         defer { environment.close() }
         let store = CodexResetStore(fetchStatus: { throw CancellationError() }, defaults: environment.defaults)
         store.settings.refreshMinutes = minutes
+        await store.refresh()
         let width = SettingsView.minimumContentSize.width - 220 - 1
         let window = makeWindow(
             hosting: CodexResetSettingsView(store: store).environment(\.accessibilityEnabled, true),
@@ -452,16 +453,23 @@ struct SettingsLayoutTests {
         defer { window.contentView = nil }
         let host = try #require(window.contentView)
         let bounds = window.convertToScreen(host.convert(host.bounds, to: nil))
-        // The grouped form exposes pickers and links through hit testing, outside its children list.
-        var visible = Set<String>()
-        for y in stride(from: bounds.minY, through: bounds.maxY, by: 8) {
-            guard let hit = host.accessibilityHitTest(NSPoint(x: bounds.maxX - 44, y: y)) else { continue }
-            let element = hit as AnyObject
-            let value: (() -> Any?)? = element.accessibilityValue
-            let label: (() -> String?)? = element.accessibilityLabel
-            if let text = (value?() as? String) ?? label?() { visible.insert(text) }
+        // The grouped form exposes labels and pickers through hit testing, outside its children list.
+        func visibleText() -> Set<String> {
+            var visible = Set<String>()
+            for x in [bounds.minX + 44, bounds.maxX - 44] {
+                for y in stride(from: bounds.minY, through: bounds.maxY, by: 8) {
+                    guard let hit = host.accessibilityHitTest(NSPoint(x: x, y: y)) else { continue }
+                    let element = hit as AnyObject
+                    let value: (() -> Any?)? = element.accessibilityValue
+                    let label: (() -> String?)? = element.accessibilityLabel
+                    if let text = (value?() as? String) ?? label?() { visible.insert(text) }
+                }
+            }
+            return visible
         }
-        #expect(visible.isSuperset(of: [title, "24 小时", "Codex Resets"]))
+        let visible = visibleText()
+        #expect(visible.isSuperset(of: [title, "24 小时", "更新失败"]))
+        #expect(visible.isDisjoint(with: ["数据来源", "Codex Resets"]))
         let switches = accessibleElements(with: .button, in: host)
         try #require(switches.count == 3)
         for control in switches {
@@ -471,6 +479,8 @@ struct SettingsLayoutTests {
         let press: (() -> Bool)? = switches[0].accessibilityPerformPress
         _ = press?()
         #expect(!store.settings.isEnabled)
+        host.layoutSubtreeIfNeeded()
+        #expect(!visibleText().contains("更新失败"))
     }
 
     @Test func settingsExplainsCachedDataUntilARefreshSucceeds() async throws {

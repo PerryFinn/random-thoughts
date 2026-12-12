@@ -1,8 +1,6 @@
 import Foundation
 
 nonisolated struct CodexResetService: Sendable {
-    static let source = URL(string: "https://codex-resets.com/zh-CN")!
-
     private let session: URLSession
     private let endpoint: URL
 

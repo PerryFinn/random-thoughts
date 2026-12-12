@@ -6,7 +6,7 @@ import Testing
 
 @MainActor
 struct MenuBarPanelTests {
-    @Test func resetReminderFitsInTheTitleRowAndLinksToTheChineseSource() async throws {
+    @Test func resetReminderFitsInTheTitleRowAsStaticText() async throws {
         let environment = try IsolatedTestEnvironment()
         defer { environment.close() }
         let announcedAt = Date.now.addingTimeInterval(-3_600)
@@ -15,15 +15,10 @@ struct MenuBarPanelTests {
             scheduledReset: .init(resetType: .banked, scheduledFor: nil), activeWatch: nil
         )
         let store = CodexResetStore(fetchStatus: { status }, defaults: environment.defaults)
-        var destination: URL?
         let host = NSHostingView(
             rootView: MenuBarHeader(resetStore: store)
                 .frame(width: 540)
                 .environment(\.accessibilityEnabled, true)
-                .environment(\.openURL, OpenURLAction { url in
-                    destination = url
-                    return .handled
-                })
         )
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: host.fittingSize),
@@ -33,65 +28,37 @@ struct MenuBarPanelTests {
         defer { window.contentView = nil }
         host.layoutSubtreeIfNeeded()
         let size = host.fittingSize
-        func links() -> [AnyObject] {
-            (host.accessibilityChildren() ?? []).compactMap { child in
-                let role: (() -> NSAccessibility.Role?)? = (child as AnyObject).accessibilityRole
-                return role?() == .link ? child as AnyObject : nil
+        func reminderText() -> String? {
+            for child in host.accessibilityChildren() ?? [] {
+                let element = child as AnyObject
+                let value: (() -> Any?)? = element.accessibilityValue
+                let label: (() -> String?)? = element.accessibilityLabel
+                guard let text = (value?() as? String) ?? label?(), text.hasPrefix("Codex") else { continue }
+                let role: (() -> NSAccessibility.Role?)? = element.accessibilityRole
+                #expect(role?() == .staticText)
+                let frame = window.convertFromScreen(element.accessibilityFrame())
+                #expect(!(host.hitTest(NSPoint(x: frame.midX, y: frame.midY)) is NSButton))
+                return text
             }
+            return nil
         }
-        #expect(links().isEmpty)
+        #expect(reminderText() == nil)
         await store.refresh()
         host.layoutSubtreeIfNeeded()
         #expect(host.fittingSize == size)
-        #expect(links().first?.accessibilityLabel() == "Codex 已安排发放备用额度")
+        #expect(reminderText() == "Codex 已安排发放备用额度")
 
         store.settings.showsScheduledResets = false
         host.layoutSubtreeIfNeeded()
         #expect(host.fittingSize == size)
         let header = NSHostingView(rootView: MenuBarHeader(resetStore: store))
         #expect(header.fittingSize.width <= size.width)
-        let link = try #require(links().first)
         let timestamp = announcedAt.formatted(.dateTime.month(.twoDigits).day(.twoDigits).hour().minute())
-        #expect(link.accessibilityLabel() == "Codex 已重置于 \(timestamp)")
+        #expect(reminderText() == "Codex 已重置于 \(timestamp)")
 
-        let linkFrame = window.convertFromScreen(link.accessibilityFrame())
-        func hoverArea(in view: NSView) -> NSTrackingArea? {
-            for area in view.trackingAreas where area.options.contains([.activeAlways, .mouseEnteredAndExited]) {
-                let rect = area.options.contains(.inVisibleRect) ? view.visibleRect : area.rect
-                if view.convert(rect, to: nil) == linkFrame { return area }
-            }
-            return view.subviews.lazy.compactMap { hoverArea(in: $0) }.first
-        }
-        let area = try #require(hoverArea(in: host))
-        let receiver = try #require(area.owner as? NSView)
-        let center = NSPoint(x: linkFrame.midX, y: linkFrame.midY)
-        let button = try #require(host.hitTest(center) as? NSButton)
-        button.performClick(nil)
-        #expect(destination?.absoluteString == "https://codex-resets.com/zh-CN")
-        destination = nil
-        let initialCursor = NSCursor.current
-        defer { initialCursor.set() }
-        func event(_ type: NSEvent.EventType, at point: NSPoint) throws -> NSEvent {
-            try #require(NSEvent.enterExitEvent(
-                with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
-                context: nil, eventNumber: 1, trackingNumber: 0, userData: nil
-            ))
-        }
-        NSCursor.arrow.set()
-        receiver.mouseEntered(with: try event(.mouseEntered, at: center))
-        #expect(NSCursor.current == .pointingHand)
-        receiver.mouseExited(with: try event(.mouseExited, at: .zero))
-        #expect(NSCursor.current == .arrow)
-
-        let press: (() -> Bool)? = link.accessibilityPerformPress
-        _ = press?()
-        #expect(destination?.absoluteString == "https://codex-resets.com/zh-CN")
-        receiver.mouseEntered(with: try event(.mouseEntered, at: center))
         store.settings.isEnabled = false
         host.layoutSubtreeIfNeeded()
-        #expect(NSCursor.current == .arrow)
-        #expect(hoverArea(in: host) == nil)
-        #expect(links().isEmpty)
+        #expect(reminderText() == nil)
         #expect(host.fittingSize == size)
     }
 
