@@ -53,7 +53,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild \
 
 在 Xcode 打开 `IntelligenceSettingsView.swift`、`CodexResetSettingsView.swift` 或 `ProximitySettingsView.swift`，显示 Canvas 并选择 Live。三个预览都可以切换设置页。在「模型监控」搜索 `g62a`，可看到 GPT-6.2 Astra 一行，其中 high 列有渠道 A 和 B。清空搜索并点击 high 列，确认降序为 Astra、Sol、Opus，升序为 Sol、Astra、Opus，第三次恢复 Astra、Opus、Sol。「蓝牙解锁」可在示例 iPhone 和 Apple Watch 之间切换。
 
-打开 `MenuBarPanel.swift` 可以预览菜单栏面板。点击卡片查看五轴分数。点击「设置」调整已选模型，再点「返回面板」可查看更新后的卡片。在「Codex Reset 提醒」中关闭「显示重置预告」，返回面板后，标题行应从备用额度预告切换到已重置提示。每个预览使用独立的示例数据，刷新模型列表会重新载入这些数据。蓝牙、锁屏和钥匙串操作均使用模拟实现。
+打开 `MenuBarPanel.swift` 可以预览菜单栏面板。点击卡片查看五轴分数。点击「设置」调整已选模型，再点「返回面板」可查看更新后的卡片。在「Codex Reset 提醒」中关闭「显示重置预告」，返回面板后，标题行应从备用额度预告切换到「Codex 已重置于」及对应的日期和时间。每个预览使用独立的示例数据，刷新模型列表会重新载入这些数据。蓝牙、锁屏和钥匙串操作均使用模拟实现。
 
 ## 隔离边界
 

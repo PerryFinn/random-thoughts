@@ -9,8 +9,10 @@ struct MenuBarPanelTests {
     @Test func resetReminderFitsInTheTitleRowAndLinksToTheChineseSource() async throws {
         let environment = try IsolatedTestEnvironment()
         defer { environment.close() }
+        let announcedAt = Date.now.addingTimeInterval(-3_600)
         let status = CodexResetStatus(
-            latestReset: nil, scheduledReset: .init(resetType: .banked, scheduledFor: nil), activeWatch: nil
+            latestReset: .init(resetType: .regular, announcedAt: announcedAt),
+            scheduledReset: .init(resetType: .banked, scheduledFor: nil), activeWatch: nil
         )
         let store = CodexResetStore(fetchStatus: { status }, defaults: environment.defaults)
         var destination: URL?
@@ -41,8 +43,16 @@ struct MenuBarPanelTests {
         await store.refresh()
         host.layoutSubtreeIfNeeded()
         #expect(host.fittingSize == size)
+        #expect(links().first?.accessibilityLabel() == "Codex 已安排发放备用额度")
+
+        store.settings.showsScheduledResets = false
+        host.layoutSubtreeIfNeeded()
+        #expect(host.fittingSize == size)
+        let header = NSHostingView(rootView: MenuBarHeader(resetStore: store))
+        #expect(header.fittingSize.width <= size.width)
         let link = try #require(links().first)
-        #expect(link.accessibilityLabel() == "Codex 已安排发放备用额度")
+        let timestamp = announcedAt.formatted(.dateTime.month(.twoDigits).day(.twoDigits).hour().minute())
+        #expect(link.accessibilityLabel() == "Codex 已重置于 \(timestamp)")
 
         let linkFrame = window.convertFromScreen(link.accessibilityFrame())
         func hoverArea(in view: NSView) -> NSTrackingArea? {

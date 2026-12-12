@@ -84,7 +84,7 @@ private extension CodexResetStore.Reminder {
         case .awaitingConfirmation(.banked):
             "Codex 备用额度待确认"
         case let .executed(.regular, date):
-            "Codex 已重置 · \(timestamp(date))"
+            "Codex 已重置于 \(timestamp(date))"
         case let .executed(.banked, date):
             "Codex 备用额度已发放 · \(timestamp(date))"
         case let .prediction(percent?):
