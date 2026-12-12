@@ -9,6 +9,7 @@ struct MenuBarPanel: View {
     let showSettings: () -> Void
     let proximityStore: ProximityLockStore?
     let quit: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selectedPointID: IntelligencePoint.ID?
 
     init(
@@ -26,6 +27,7 @@ struct MenuBarPanel: View {
     }
 
     var body: some View {
+        let transition: AnyTransition = reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.98))
         Group {
             if let selectedPoint {
                 IntelligenceDetailView(
@@ -33,14 +35,14 @@ struct MenuBarPanel: View {
                     point: selectedPoint,
                     onBack: showOverview
                 )
-                .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                .transition(transition)
             } else {
                 overview
-                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                    .transition(transition)
             }
         }
         .frame(width: Self.panelWidth)
-        .animation(.snappy(duration: 0.22), value: selectedPointID)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: selectedPointID)
         .onChange(of: store.points.map(\.id)) { _, availablePointIDs in
             guard let selectedPointID,
                   !availablePointIDs.contains(selectedPointID) else {
@@ -59,7 +61,7 @@ struct MenuBarPanel: View {
             header
 
             if store.points.isEmpty {
-                loadingState
+                MenuBarModelStatusView(store: store, openSettings: openSettings)
             } else if groups.isEmpty {
                 MenuBarEmptySelectionView()
             } else {
@@ -139,27 +141,6 @@ struct MenuBarPanel: View {
         }
     }
 
-    @ViewBuilder
-    private var loadingState: some View {
-        VStack(spacing: 10) {
-            if store.isRefreshing {
-                ProgressView()
-                Text("正在获取模型数据…")
-                    .foregroundStyle(.secondary)
-            } else {
-                Image(systemName: "wifi.exclamationmark")
-                    .font(.title2)
-                    .foregroundStyle(.secondary)
-                Text(store.errorMessage ?? "暂时没有模型数据")
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                Button("打开设置", action: openSettings)
-                    .pointerStyle(.link)
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: 150)
-    }
-
     private var footer: some View {
         VStack(spacing: 10) {
             if let proximityStore {
@@ -196,11 +177,12 @@ struct MenuBarPanel: View {
             Divider()
 
             HStack(spacing: 8) {
+                let status = updateStatus
                 Circle()
-                    .fill(store.errorMessage == nil ? Color.green : Color.orange)
+                    .fill(status.color)
                     .frame(width: 7, height: 7)
 
-                Text(statusText)
+                Text(status.text)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -230,16 +212,20 @@ struct MenuBarPanel: View {
         showSettings()
     }
 
-    private var statusText: String {
+    private var updateStatus: (text: String, color: Color) {
+        if store.isRefreshing && store.points.isEmpty {
+            return ("正在更新…", .secondary)
+        }
+
         if store.errorMessage != nil {
-            return store.cachedDataWarning ?? "更新失败"
+            return (store.cachedDataWarning ?? "更新失败", .orange)
         }
 
         if let updatedAt = store.sourceUpdatedAt {
-            return "发布于 \(updatedAt.formatted(date: .numeric, time: .shortened))"
+            return ("发布于 \(updatedAt.formatted(date: .numeric, time: .shortened))", .green)
         }
 
-        return store.isRefreshing ? "正在更新…" : "等待更新"
+        return (store.isRefreshing ? "正在更新…" : "等待更新", .green)
     }
 
     private var gridColumns: [GridItem] {
