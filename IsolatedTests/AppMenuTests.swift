@@ -48,9 +48,9 @@ struct AppMenuTests {
         #expect(panelWasVisibleWhenSettingsOpened == false)
     }
 
-    @Test func settingsOffersModelMonitoringAndBluetoothUnlock() {
-        #expect(SettingsRoute.allCases == [.intelligence, .proximityUnlock])
-        #expect(SettingsRoute.allCases.map(\.title) == ["模型监控", "蓝牙解锁"])
+    @Test func settingsOffersCodexResetRemindersBetweenModelMonitoringAndBluetoothUnlock() {
+        #expect(SettingsRoute.allCases == [.intelligence, .codexReset, .proximityUnlock])
+        #expect(SettingsRoute.allCases.map(\.title) == ["模型监控", "Codex Reset 提醒", "蓝牙解锁"])
         #expect(SettingsView.Selection().route == .intelligence)
     }
 }

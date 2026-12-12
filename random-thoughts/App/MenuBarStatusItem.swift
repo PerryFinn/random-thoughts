@@ -7,13 +7,19 @@ final class MenuBarStatusItem: NSObject {
     private let item: NSStatusItem
     private let presentation = Presentation()
 
-    init(store: IntelligenceStore, proximityStore: ProximityLockStore, showSettings: @escaping () -> Void) {
+    init(
+        store: IntelligenceStore,
+        resetStore: CodexResetStore,
+        proximityStore: ProximityLockStore,
+        showSettings: @escaping () -> Void
+    ) {
         let statusBar = NSStatusBar.system
         item = statusBar.statusItem(withLength: NSStatusItem.squareLength)
         super.init()
 
         let view = NSHostingView(rootView: StatusLabel(
             store: store,
+            resetStore: resetStore,
             proximityStore: proximityStore,
             showSettings: showSettings,
             presentation: presentation
@@ -39,6 +45,7 @@ final class MenuBarStatusItem: NSObject {
 
     private struct StatusLabel: View {
         let store: IntelligenceStore
+        let resetStore: CodexResetStore
         let proximityStore: ProximityLockStore
         let showSettings: () -> Void
         @Bindable var presentation: Presentation
@@ -56,6 +63,7 @@ final class MenuBarStatusItem: NSObject {
                                 showSettings: showSettings
                             )
                         },
+                        resetStore: resetStore,
                         proximityStore: proximityStore
                     )
                 }

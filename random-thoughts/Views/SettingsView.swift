@@ -14,6 +14,7 @@ struct SettingsView: View {
 
     @Bindable var selection: Selection
     let intelligenceContent: AnyView
+    let codexResetContent: AnyView
     let proximityContent: AnyView
 
     var body: some View {
@@ -32,6 +33,8 @@ struct SettingsView: View {
                     switch selection.route {
                     case .intelligence:
                         intelligenceContent
+                    case .codexReset:
+                        codexResetContent
                     case .proximityUnlock:
                         proximityContent
                     }
@@ -78,6 +81,7 @@ private struct SettingsSplitWidth: NSViewRepresentable {
 
 enum SettingsRoute: CaseIterable, Hashable, Identifiable {
     case intelligence
+    case codexReset
     case proximityUnlock
 
     var id: Self { self }
@@ -85,6 +89,7 @@ enum SettingsRoute: CaseIterable, Hashable, Identifiable {
     var title: String {
         switch self {
         case .intelligence: "模型监控"
+        case .codexReset: "Codex Reset 提醒"
         case .proximityUnlock: "蓝牙解锁"
         }
     }
@@ -92,6 +97,7 @@ enum SettingsRoute: CaseIterable, Hashable, Identifiable {
     var systemImage: String {
         switch self {
         case .intelligence: "brain.head.profile"
+        case .codexReset: "arrow.clockwise.circle"
         case .proximityUnlock: "lock.open.display"
         }
     }

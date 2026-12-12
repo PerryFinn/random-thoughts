@@ -6,6 +6,52 @@ import Testing
 
 @MainActor
 struct MenuBarPanelTests {
+    @Test func resetReminderFitsInTheTitleRowAndLinksToTheChineseSource() async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let status = CodexResetStatus(
+            latestReset: nil, scheduledReset: .init(resetType: .banked, scheduledFor: nil), activeWatch: nil
+        )
+        let store = CodexResetStore(fetchStatus: { status }, defaults: environment.defaults)
+        var destination: URL?
+        let host = NSHostingView(
+            rootView: MenuBarHeader(resetStore: store)
+                .frame(width: 540)
+                .environment(\.accessibilityEnabled, true)
+                .environment(\.openURL, OpenURLAction { url in
+                    destination = url
+                    return .handled
+                })
+        )
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: host.fittingSize),
+            styleMask: .borderless, backing: .buffered, defer: true
+        )
+        window.contentView = host
+        defer { window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        let size = host.fittingSize
+        func links() -> [AnyObject] {
+            (host.accessibilityChildren() ?? []).compactMap { child in
+                let role: (() -> NSAccessibility.Role?)? = (child as AnyObject).accessibilityRole
+                return role?() == .link ? child as AnyObject : nil
+            }
+        }
+        #expect(links().isEmpty)
+        await store.refresh()
+        host.layoutSubtreeIfNeeded()
+        #expect(host.fittingSize == size)
+        let link = try #require(links().first)
+        #expect(link.accessibilityLabel() == "Codex 已安排发放备用额度")
+        let press: (() -> Bool)? = link.accessibilityPerformPress
+        _ = press?()
+        #expect(destination?.absoluteString == "https://codex-resets.com/zh-CN")
+        store.settings.isEnabled = false
+        host.layoutSubtreeIfNeeded()
+        #expect(links().isEmpty)
+        #expect(host.fittingSize == size)
+    }
+
     @Test func retryRefreshesWithoutOpeningSettingsAndCannotBePressedWhileLoading() async throws {
         let environment = try IsolatedTestEnvironment()
         defer { environment.close() }

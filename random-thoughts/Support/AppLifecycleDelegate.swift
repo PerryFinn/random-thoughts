@@ -4,6 +4,7 @@ import SwiftUI
 @MainActor
 final class AppLifecycleDelegate: NSObject, NSApplicationDelegate {
     private let store: IntelligenceStore
+    private let resetStore: CodexResetStore
     private let proximityStore: ProximityLockStore
     private let windowCoordinator: AppWindowCoordinator
     private var menuCommands: AppMenuCommands?
@@ -16,13 +17,18 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate {
             now: { Date() },
             sleep: { try await Task.sleep(for: .seconds($0)) }
         )
+        let resetStore = CodexResetStore(
+            fetchStatus: CodexResetService(session: .shared).fetch, defaults: .standard
+        )
         let proximityStore = ProximityLockStore()
         self.store = store
+        self.resetStore = resetStore
         self.proximityStore = proximityStore
         windowCoordinator = AppWindowCoordinator { selection in
             SettingsView(
                 selection: selection,
                 intelligenceContent: AnyView(IntelligenceSettingsView(store: store)),
+                codexResetContent: AnyView(CodexResetSettingsView(store: resetStore)),
                 proximityContent: AnyView(ProximitySettingsView(store: proximityStore))
             )
         }
@@ -42,11 +48,13 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate {
         app.setActivationPolicy(.accessory)
         menuBarStatusItem = MenuBarStatusItem(
             store: store,
+            resetStore: resetStore,
             proximityStore: proximityStore,
             showSettings: windowCoordinator.showSettings
         )
         store.startUpdating()
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+            resetStore.startUpdating()
             proximityStore.start()
         }
     }

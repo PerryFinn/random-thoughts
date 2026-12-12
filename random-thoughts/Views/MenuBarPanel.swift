@@ -7,6 +7,7 @@ struct MenuBarPanel: View {
 
     let store: IntelligenceStore
     let showSettings: () -> Void
+    let resetStore: CodexResetStore?
     let proximityStore: ProximityLockStore?
     let quit: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -16,11 +17,13 @@ struct MenuBarPanel: View {
         store: IntelligenceStore,
         showSettings: @escaping () -> Void,
         selectedPointID: IntelligencePoint.ID? = nil,
+        resetStore: CodexResetStore? = nil,
         proximityStore: ProximityLockStore? = nil,
         quit: @escaping () -> Void = { NSApplication.shared.terminate(nil) }
     ) {
         self.store = store
         self.showSettings = showSettings
+        self.resetStore = resetStore
         self.proximityStore = proximityStore
         self.quit = quit
         _selectedPointID = State(initialValue: selectedPointID)
@@ -58,7 +61,7 @@ struct MenuBarPanel: View {
     private var overview: some View {
         let groups = store.selectedModelGroups
         return VStack(spacing: 12) {
-            header
+            MenuBarHeader(resetStore: resetStore)
 
             if store.points.isEmpty {
                 MenuBarModelStatusView(store: store, openSettings: openSettings)
@@ -120,25 +123,6 @@ struct MenuBarPanel: View {
     private func showOverview() {
         AppTelemetry.menuBar.info("Model detail closed")
         selectedPointID = nil
-    }
-
-    private var header: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "brain.head.profile.fill")
-                .font(.system(size: 19, weight: .semibold))
-                .foregroundStyle(
-                    LinearGradient(
-                        colors: [.cyan, .indigo],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-
-            Text("随想")
-                .font(.headline)
-
-            Spacer()
-        }
     }
 
     private var footer: some View {
@@ -291,6 +275,7 @@ struct MenuBarPanel: View {
         MenuBarPanel(
             store: data.models,
             showSettings: { showsSettings = true },
+            resetStore: data.resets,
             proximityStore: data.proximity,
             quit: {}
         )

@@ -66,7 +66,7 @@ struct SettingsLayoutTests {
         defer { window.contentView = nil }
 
         #expect(window.title == SettingsRoute.intelligence.title)
-        for route in [SettingsRoute.proximityUnlock, .intelligence] {
+        for route in [SettingsRoute.proximityUnlock, .codexReset, .intelligence] {
             settings.selection.route = route
             window.contentView?.superview?.layoutSubtreeIfNeeded()
             window.displayIfNeeded()
@@ -111,6 +111,7 @@ struct SettingsLayoutTests {
         let settings = SettingsView(
             selection: .init(),
             intelligenceContent: AnyView(IntelligenceSettingsView(store: store)),
+            codexResetContent: AnyView(EmptyView()),
             proximityContent: AnyView(EmptyView())
         )
         let window = makeWindow(hosting: settings)
@@ -437,6 +438,39 @@ struct SettingsLayoutTests {
         #expect(try visibleModels() == ["Astra", "Sol", "Tie", "Opus", "Unscored"])
     }
 
+    @Test func codexResetControlsFitTheMinimumSettingsWindow() throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let store = CodexResetStore(fetchStatus: { throw CancellationError() }, defaults: environment.defaults)
+        let width = SettingsView.minimumContentSize.width - 220 - 1
+        let window = makeWindow(
+            hosting: CodexResetSettingsView(store: store).environment(\.accessibilityEnabled, true),
+            size: NSSize(width: width, height: SettingsView.minimumContentSize.height)
+        )
+        defer { window.contentView = nil }
+        let host = try #require(window.contentView)
+        let bounds = window.convertToScreen(host.convert(host.bounds, to: nil))
+        // The grouped form exposes pickers and links through hit testing, outside its children list.
+        var visible = Set<String>()
+        for y in stride(from: bounds.minY, through: bounds.maxY, by: 8) {
+            guard let hit = host.accessibilityHitTest(NSPoint(x: bounds.maxX - 44, y: y)) else { continue }
+            let element = hit as AnyObject
+            let value: (() -> Any?)? = element.accessibilityValue
+            let label: (() -> String?)? = element.accessibilityLabel
+            if let text = (value?() as? String) ?? label?() { visible.insert(text) }
+        }
+        #expect(visible.isSuperset(of: ["5 分钟", "24 小时", "Codex Resets"]))
+        let switches = accessibleElements(with: .button, in: host)
+        try #require(switches.count == 3)
+        for control in switches {
+            let frame: CGRect = control.accessibilityFrame()
+            #expect(!frame.isEmpty && bounds.contains(frame))
+        }
+        let press: (() -> Bool)? = switches[0].accessibilityPerformPress
+        _ = press?()
+        #expect(!store.settings.isEnabled)
+    }
+
     @Test func settingsExplainsCachedDataUntilARefreshSucceeds() async throws {
         let environment = try IsolatedTestEnvironment()
         defer { environment.close() }
@@ -598,6 +632,7 @@ struct SettingsLayoutTests {
         return SettingsView(
             selection: selection,
             intelligenceContent: AnyView(Text("合成模型监控")),
+            codexResetContent: AnyView(Text("合成重置提醒")),
             proximityContent: AnyView(Text("合成蓝牙设置"))
         )
     }

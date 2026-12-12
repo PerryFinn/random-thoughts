@@ -29,7 +29,11 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild \
 
 首次获取模型数据失败且没有缓存时，在菜单栏面板点击「重试」。确认面板保持打开，未打开设置窗口。加载期间「重试」和失败提示消失，底栏显示「正在更新…」。再次失败后可以继续重试，悬停在错误提示上可查看详情。恢复连接后重试，确认面板展示已选模型。
 
-在设置窗口中，从「模型监控」切换到「蓝牙解锁」，再切回来，确认标题始终与侧边栏选中的页面一致。确认侧边栏按钮位于侧边栏右上角。收起再展开侧边栏，确认模型对照表左边缘随侧边栏平滑移动，右边距保持稳定。
+在设置窗口中，依次切换「模型监控」「Codex Reset 提醒」「蓝牙解锁」，再切回来，确认标题始终与侧边栏选中的页面一致。确认侧边栏按钮位于侧边栏右上角。收起再展开侧边栏，确认模型对照表左边缘随侧边栏平滑移动，右边距保持稳定。
+
+「Codex Reset 提醒」默认每 5 分钟检查一次 [Codex Resets 公开公告](https://codex-resets.com/api/docs)。在菜单栏面板的「随想」标题行右侧，优先显示重置预告，预告到点后等待网站确认。没有预告时，显示保留期内的最近一次常规重置或备用额度发放，默认保留 24 小时。仅在两者都没有显示且已开启 AI 预测时，才显示未过期的预测。点击提示应打开中文来源页。
+
+在设置窗口更改刷新间隔和显示时长，重开应用后确认设置保留。关闭提醒后，确认提示消失、标题行高度不变，应用停止查询重置公告。
 
 设置窗口默认打开为 860 × 620 点。分别拖动侧边和底边，确认宽、高可以独立调整，标题栏下方的内容区最小为 720 × 480 点。在最小尺寸下检查模型搜索框和蓝牙设备操作按钮，再放大窗口，确认模型对照表随窗口扩展。
 
@@ -43,9 +47,9 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild \
 
 ## Xcode Canvas
 
-在 Xcode 打开 `IntelligenceSettingsView.swift` 或 `ProximitySettingsView.swift`，显示 Canvas 并选择 Live。两个预览都可以切换设置页。在「模型监控」搜索 `g62a`，可看到 GPT-6.2 Astra 一行，其中 high 列有渠道 A 和 B。清空搜索并点击 high 列，确认降序为 Astra、Sol、Opus，升序为 Sol、Astra、Opus，第三次恢复 Astra、Opus、Sol。「蓝牙解锁」可在示例 iPhone 和 Apple Watch 之间切换。
+在 Xcode 打开 `IntelligenceSettingsView.swift`、`CodexResetSettingsView.swift` 或 `ProximitySettingsView.swift`，显示 Canvas 并选择 Live。三个预览都可以切换设置页。在「模型监控」搜索 `g62a`，可看到 GPT-6.2 Astra 一行，其中 high 列有渠道 A 和 B。清空搜索并点击 high 列，确认降序为 Astra、Sol、Opus，升序为 Sol、Astra、Opus，第三次恢复 Astra、Opus、Sol。「蓝牙解锁」可在示例 iPhone 和 Apple Watch 之间切换。
 
-打开 `MenuBarPanel.swift` 可以预览菜单栏面板。点击卡片查看五轴分数。点击「设置」调整已选模型，再点「返回面板」可查看更新后的卡片。每个预览使用独立的示例数据，刷新模型列表会重新载入这些数据。蓝牙、锁屏和钥匙串操作均使用模拟实现。
+打开 `MenuBarPanel.swift` 可以预览菜单栏面板。点击卡片查看五轴分数。点击「设置」调整已选模型，再点「返回面板」可查看更新后的卡片。在「Codex Reset 提醒」中关闭「显示重置预告」，返回面板后，标题行应从备用额度预告切换到已重置提示。每个预览使用独立的示例数据，刷新模型列表会重新载入这些数据。蓝牙、锁屏和钥匙串操作均使用模拟实现。
 
 ## 隔离边界
 

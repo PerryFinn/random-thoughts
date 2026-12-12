@@ -5,6 +5,7 @@ import SwiftUI
 @MainActor
 final class CanvasPreviewData: ObservableObject {
     let models: IntelligenceStore
+    let resets: CodexResetStore
     let proximity: ProximityLockStore
     private let selection = SettingsView.Selection()
 
@@ -13,6 +14,18 @@ final class CanvasPreviewData: ObservableObject {
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
         models = IntelligenceStore(previewing: Self.overview, defaults: defaults)
+        resets = CodexResetStore(
+            fetchStatus: {
+                CodexResetStatus(
+                    latestReset: .init(resetType: .regular, announcedAt: .now.addingTimeInterval(-7_200)),
+                    scheduledReset: .init(resetType: .banked, scheduledFor: .now.addingTimeInterval(3_600)),
+                    activeWatch: nil
+                )
+            },
+            defaults: defaults,
+            sleep: { _ in throw CancellationError() }
+        )
+        resets.startUpdating()
         proximity = ProximityLockStore(previewing: PreviewBluetoothController(), defaults: defaults)
         selection.route = route
     }
@@ -21,6 +34,7 @@ final class CanvasPreviewData: ObservableObject {
         SettingsView(
             selection: selection,
             intelligenceContent: AnyView(IntelligenceSettingsView(store: models)),
+            codexResetContent: AnyView(CodexResetSettingsView(store: resets)),
             proximityContent: AnyView(ProximitySettingsView(store: proximity))
         )
     }
