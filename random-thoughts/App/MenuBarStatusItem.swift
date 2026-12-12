@@ -1,11 +1,10 @@
 import AppKit
-import Observation
 import SwiftUI
 
 @MainActor
-final class MenuBarStatusItem: NSObject {
+final class MenuBarStatusItem {
     private let item: NSStatusItem
-    private let presentation = Presentation()
+    private let presentation = MenuBarPresentation()
 
     init(
         store: IntelligenceStore,
@@ -15,7 +14,6 @@ final class MenuBarStatusItem: NSObject {
     ) {
         let statusBar = NSStatusBar.system
         item = statusBar.statusItem(withLength: NSStatusItem.squareLength)
-        super.init()
 
         let view = NSHostingView(rootView: StatusLabel(
             store: store,
@@ -29,18 +27,8 @@ final class MenuBarStatusItem: NSObject {
         view.sizingOptions = []
         view.frame.size = NSSize(width: side, height: side)
         item.view = view
-        item.target = self
-        item.action = #selector(togglePanel)
+        presentation.attach(to: item)
         item.behavior = .terminationOnRemoval
-    }
-
-    @objc private func togglePanel() {
-        presentation.isPresented.toggle()
-    }
-
-    @Observable
-    fileprivate final class Presentation {
-        var isPresented = false
     }
 
     private struct StatusLabel: View {
@@ -48,7 +36,7 @@ final class MenuBarStatusItem: NSObject {
         let resetStore: CodexResetStore
         let proximityStore: ProximityLockStore
         let showSettings: () -> Void
-        @Bindable var presentation: Presentation
+        @Bindable var presentation: MenuBarPresentation
 
         var body: some View {
             Image(systemName: proximityStore.latestRSSI == nil ? "brain.head.profile" : "brain.head.profile.fill")

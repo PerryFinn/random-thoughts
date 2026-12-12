@@ -36,6 +36,25 @@ struct AppMenuTests {
         #expect(didShowSettings)
     }
 
+    @Test
+    @available(macOS 27.0, *)
+    func menuBarPanelClosesWhenTheSystemEndsTrackingAndCanReopen() throws {
+        let item = NSStatusItem()
+        let presentation = MenuBarPresentation()
+        presentation.attach(to: item)
+        let delegate = try #require(item.expandedInterfaceDelegate)
+
+        #expect(!presentation.isPresented)
+        delegate.statusItem(item, didBegin: NSStatusItemExpandedInterfaceSession())
+        #expect(presentation.isPresented)
+        delegate.statusItemDidEndExpandedInterfaceSession(item, animated: false)
+        #expect(!presentation.isPresented)
+        delegate.statusItem(item, didBegin: NSStatusItemExpandedInterfaceSession())
+        #expect(presentation.isPresented)
+        delegate.statusItemDidEndExpandedInterfaceSession(item, animated: true)
+        #expect(!presentation.isPresented)
+    }
+
     @Test func openingSettingsFromMenuBarPanelDismissesThePanelFirst() {
         var panelIsVisible = true
         var panelWasVisibleWhenSettingsOpened: Bool?
