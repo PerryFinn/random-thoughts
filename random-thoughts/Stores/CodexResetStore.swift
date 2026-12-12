@@ -5,8 +5,11 @@ import Observation
 @Observable
 final class CodexResetStore {
     struct Settings: Codable, Equatable {
+        static let defaultRefreshMinutes = 15
+        static let refreshMinuteOptions = [defaultRefreshMinutes, 30, 60]
+
         var isEnabled = true
-        var refreshMinutes = 5
+        var refreshMinutes = defaultRefreshMinutes
         var showsScheduledResets = true
         var showsPredictions = false
         var retentionHours: Int? = 24
@@ -51,6 +54,9 @@ final class CodexResetStore {
         settings = defaults.data(forKey: Self.settingsKey).flatMap {
             try? JSONDecoder().decode(Settings.self, from: $0)
         } ?? Settings()
+        if !Settings.refreshMinuteOptions.contains(settings.refreshMinutes) {
+            settings.refreshMinutes = Settings.defaultRefreshMinutes
+        }
     }
 
     func reminder(at date: Date) -> Reminder? {

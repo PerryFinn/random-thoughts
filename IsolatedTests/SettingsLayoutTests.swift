@@ -438,10 +438,12 @@ struct SettingsLayoutTests {
         #expect(try visibleModels() == ["Astra", "Sol", "Tie", "Opus", "Unscored"])
     }
 
-    @Test func codexResetControlsFitTheMinimumSettingsWindow() throws {
+    @Test(arguments: [(15, "15 分钟"), (30, "30 分钟"), (60, "1 小时")])
+    func codexResetControlsFitTheMinimumSettingsWindow(minutes: Int, title: String) throws {
         let environment = try IsolatedTestEnvironment()
         defer { environment.close() }
         let store = CodexResetStore(fetchStatus: { throw CancellationError() }, defaults: environment.defaults)
+        store.settings.refreshMinutes = minutes
         let width = SettingsView.minimumContentSize.width - 220 - 1
         let window = makeWindow(
             hosting: CodexResetSettingsView(store: store).environment(\.accessibilityEnabled, true),
@@ -459,7 +461,7 @@ struct SettingsLayoutTests {
             let label: (() -> String?)? = element.accessibilityLabel
             if let text = (value?() as? String) ?? label?() { visible.insert(text) }
         }
-        #expect(visible.isSuperset(of: ["5 分钟", "24 小时", "Codex Resets"]))
+        #expect(visible.isSuperset(of: [title, "24 小时", "Codex Resets"]))
         let switches = accessibleElements(with: .button, in: host)
         try #require(switches.count == 3)
         for control in switches {

@@ -11,8 +11,8 @@ struct CodexResetSettingsView: View {
                     .pointerStyle(.link)
 
                 Picker("刷新间隔", selection: $store.settings.refreshMinutes) {
-                    ForEach([1, 5, 15, 30], id: \.self) { minutes in
-                        Text("\(minutes) 分钟").tag(minutes)
+                    ForEach(CodexResetStore.Settings.refreshMinuteOptions, id: \.self) { minutes in
+                        Text(minutes == 60 ? "1 小时" : "\(minutes) 分钟").tag(minutes)
                     }
                 }
                 .disabled(!enabled)

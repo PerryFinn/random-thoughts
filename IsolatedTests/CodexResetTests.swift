@@ -87,14 +87,14 @@ struct CodexResetTests {
         )
         let store = CodexResetStore(fetchStatus: { status }, defaults: environment.defaults)
         #expect(store.settings.isEnabled)
-        #expect(store.settings.refreshMinutes == 5)
+        #expect(store.settings.refreshMinutes == 15)
         #expect(store.settings.showsScheduledResets)
         #expect(!store.settings.showsPredictions)
         #expect(store.settings.retentionHours == 24)
         await store.refresh()
         #expect(store.reminder(at: .now) == .scheduled(.banked, nil))
 
-        store.settings.refreshMinutes = 15
+        store.settings.refreshMinutes = 30
         store.settings.retentionHours = nil
         store.settings.showsScheduledResets = false
         store.settings.showsPredictions = true
@@ -106,6 +106,28 @@ struct CodexResetTests {
         #expect(reopened.settings == store.settings)
     }
 
+    @Test(arguments: [1, 5])
+    func migratesShortRefreshIntervalsWithoutChangingOtherPreferences(minutes: Int) throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let saved = Data("""
+            {
+                "isEnabled":false,"refreshMinutes":\(minutes),"showsScheduledResets":false,
+                "showsPredictions":true,"retentionHours":6
+            }
+            """.utf8)
+        environment.defaults.set(saved, forKey: "codexResetSettings")
+
+        let store = CodexResetStore(fetchStatus: { throw CancellationError() }, defaults: environment.defaults)
+        #expect(store.settings.refreshMinutes == 15)
+        #expect(!store.settings.isEnabled)
+        #expect(!store.settings.showsScheduledResets)
+        #expect(store.settings.showsPredictions)
+        #expect(store.settings.retentionHours == 6)
+        let updated = try #require(environment.defaults.data(forKey: "codexResetSettings"))
+        #expect(try JSONDecoder().decode(CodexResetStore.Settings.self, from: updated) == store.settings)
+    }
+
     @Test func changesTheRefreshIntervalAndStopsRequestsWhileDisabled() async throws {
         let environment = try IsolatedTestEnvironment()
         defer { environment.close() }
@@ -113,27 +135,31 @@ struct CodexResetTests {
         let clock = environment.clock
         transport.respond(with: Data(#"{"data":{"latest_reset":null,"scheduled_reset":null,"active_watch":null}}"#.utf8))
         let service = CodexResetService(session: transport.session, endpoint: transport.endpoint)
-        let store = CodexResetStore(
-            fetchStatus: service.fetch, defaults: environment.defaults, sleep: { try await clock.sleep(for: $0) }
-        )
+        var refreshInterval: TimeInterval?
+        let store = CodexResetStore(fetchStatus: service.fetch, defaults: environment.defaults) { seconds in
+            refreshInterval = seconds
+            try await clock.sleep(for: seconds)
+        }
         #expect(transport.requests.isEmpty)
         store.startUpdating()
         await clock.waitForSleep(number: 1)
         #expect(store.reminder(at: clock.now) == nil)
-        clock.advance(by: 299)
         #expect(transport.requests.count == 1)
-        clock.advance(by: 1)
+        try #require(refreshInterval == 900)
+        clock.advance(by: 900)
         await clock.waitForSleep(number: 2)
         #expect(transport.requests.count == 2)
 
-        store.settings.refreshMinutes = 1
+        store.settings.refreshMinutes = 60
         await clock.waitForSleep(number: 3)
-        clock.advance(by: 60)
+        #expect(transport.requests.count == 3)
+        try #require(refreshInterval == 3_600)
+        clock.advance(by: 3_600)
         await clock.waitForSleep(number: 4)
         #expect(transport.requests.count == 4)
 
         store.settings.isEnabled = false
-        clock.advance(by: 600)
+        clock.advance(by: 7_200)
         await store.refresh()
         #expect(transport.requests.count == 4)
         store.settings.isEnabled = true
