@@ -113,7 +113,11 @@ final class CodexResetStore {
         guard settings.isEnabled else { return }
         let result = try? await fetchStatus()
         guard !Task.isCancelled else { return }
-        status = result
+        if let result {
+            status = result
+        } else if let status {
+            self.status = CodexResetStatus(latestReset: status.latestReset, scheduledReset: nil, activeWatch: nil)
+        }
         refreshFailed = result == nil
     }
 }

@@ -43,22 +43,22 @@ struct MenuBarHeader: View {
 private extension CodexResetStore.Reminder {
     var title: String {
         switch self {
-        case let .scheduled(type, date):
-            let action = type == .regular ? "重置" : "发放备用额度"
-            if let date {
-                return "Codex 预计 \(timestamp(date)) \(action)"
-            }
-            return "Codex 已安排\(action)"
-        case let .awaitingConfirmation(type):
-            return type == .regular ? "Codex 重置待确认" : "Codex 备用额度待确认"
-        case let .executed(type, date):
-            let result = type == .regular ? "已重置" : "备用额度已发放"
-            return "Codex \(result) · \(timestamp(date))"
-        case let .prediction(percent):
-            if let percent {
-                return "Codex 重置 · AI 预测 \(percent)%"
-            }
-            return "Codex 或将重置 · AI 预测"
+        case let .scheduled(.regular, date):
+            date.map { "Codex 预计 \(timestamp($0)) 重置" } ?? "Codex 已安排重置"
+        case let .scheduled(.banked, date):
+            date.map { "Codex 预计 \(timestamp($0)) 发放备用额度" } ?? "Codex 已安排发放备用额度"
+        case .awaitingConfirmation(.regular):
+            "Codex 重置待确认"
+        case .awaitingConfirmation(.banked):
+            "Codex 备用额度待确认"
+        case let .executed(.regular, date):
+            "Codex 已重置 · \(timestamp(date))"
+        case let .executed(.banked, date):
+            "Codex 备用额度已发放 · \(timestamp(date))"
+        case let .prediction(percent?):
+            "Codex 重置 · AI 预测 \(percent)%"
+        case .prediction(nil):
+            "Codex 或将重置 · AI 预测"
         }
     }
 

@@ -42,6 +42,7 @@ struct CodexResetTests {
         await store.refresh()
 
         #expect(store.reminder(at: clock.now) == .scheduled(.regular, deadline))
+        #expect(store.reminderChangeDates.contains(deadline))
         clock.advance(by: 60)
         #expect(store.reminder(at: clock.now) == .awaitingConfirmation(.regular))
         store.settings.showsScheduledResets = false
@@ -67,6 +68,7 @@ struct CodexResetTests {
 
         #expect(store.reminder(at: dayLater) == nil)
         store.settings.showsPredictions = true
+        #expect(store.reminderChangeDates == [dayLater, dayLater.addingTimeInterval(3_600)])
         #expect(store.reminder(at: dayLater.addingTimeInterval(-1)) == .executed(.regular, announced))
         #expect(store.reminder(at: dayLater) == .prediction(75))
         #expect(store.reminder(at: dayLater.addingTimeInterval(3_600)) == nil)
@@ -132,10 +134,36 @@ struct CodexResetTests {
 
         store.settings.isEnabled = false
         clock.advance(by: 600)
+        await store.refresh()
+        #expect(transport.requests.count == 4)
         store.settings.isEnabled = true
         await clock.waitForSleep(number: 5)
         #expect(transport.requests.count == 5)
         store.settings.isEnabled = false
+    }
+
+    @Test func keepsConfirmedResetsUntilTheirExpiryWhenRefreshFails() async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let transport = environment.transport
+        let service = CodexResetService(session: transport.session, endpoint: transport.endpoint)
+        let store = CodexResetStore(fetchStatus: service.fetch, defaults: environment.defaults)
+        let announced = Date(timeIntervalSince1970: 0)
+        transport.respond(with: Data("""
+            {"data":{
+                "latest_reset":{"reset_type":"banked","announced_at":"1970-01-01T00:00:00Z"},
+                "scheduled_reset":null,"active_watch":null
+            }}
+            """.utf8))
+        await store.refresh()
+        transport.fail()
+        await store.refresh()
+
+        #expect(store.refreshFailed)
+        #expect(store.reminder(at: announced.addingTimeInterval(60)) == .executed(.banked, announced))
+        #expect(store.reminder(at: announced.addingTimeInterval(86_400)) == nil)
+        store.settings.retentionHours = nil
+        #expect(store.reminder(at: announced.addingTimeInterval(86_400)) == .executed(.banked, announced))
     }
 
     @Test func clearsStaleAnnouncementsOnFailureAndRecoversWithTheNextResponse() async throws {
