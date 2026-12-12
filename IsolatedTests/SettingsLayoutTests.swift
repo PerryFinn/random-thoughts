@@ -259,12 +259,15 @@ struct SettingsLayoutTests {
         #expect(table.numberOfRows == 59 && clip.bounds.origin == position)
     }
 
-    @Test func scrolledCheckboxTracksTheDisplayedModelAndSelectionLimit() async throws {
+    @Test(arguments: [1, 2])
+    func scrolledCheckboxTracksTheDisplayedModelAndSelectionLimit(lastRowChannelCount: Int) async throws {
         let environment = try IsolatedTestEnvironment()
         defer { environment.close() }
         let modelCount = 40
         let last = modelCount - 1
-        let store = try await makeScrollTestStore(in: environment, modelCount: modelCount)
+        let store = try await makeScrollTestStore(
+            in: environment, modelCount: modelCount, lastRowChannelCount: lastRowChannelCount
+        )
         let window = makeWindow(hosting: IntelligenceSettingsView(store: store))
         defer { window.contentView = nil }
         let host = try #require(window.contentView)
@@ -275,6 +278,8 @@ struct SettingsLayoutTests {
             return try #require(firstSubview(of: NSButton.self, in: cell))
         }
 
+        let column = try #require(table.tableColumns.last)
+        column.width = column.minWidth
         store.selectTopPoints()
         host.layoutSubtreeIfNeeded()
         table.scrollRowToVisible(last)
@@ -282,10 +287,19 @@ struct SettingsLayoutTests {
         let button = try checkbox(in: last)
         let position = clip.bounds.origin
         #expect(!button.isEnabled && button.state == .off)
+        if lastRowChannelCount > 1 {
+            let caption = try #require(firstSubview(of: NSTextField.self, in: button))
+            let fullSize = try #require(caption.cell?.cellSize)
+            #expect(caption.bounds.width < fullSize.width)
+        }
+        let effort = lastRowChannelCount > 1 ? "high · route-0" : "high"
+        let details = "model-\(last)，\(effort)，综合分 \(button.title)"
+        #expect(button.toolTip == "\(details)\n最多只能追踪 8 项")
 
         store.clearSelection()
         host.layoutSubtreeIfNeeded()
         #expect(button.isEnabled && clip.bounds.origin == position)
+        #expect(button.toolTip == details)
         button.performClick(nil)
         #expect(store.selectedPointIDs == ["\(last)-0"])
 
@@ -295,6 +309,7 @@ struct SettingsLayoutTests {
         table.scrollRowToVisible(last)
         host.layoutSubtreeIfNeeded()
         #expect(try checkbox(in: last).state == .on)
+        #expect(try checkbox(in: last).toolTip == details)
     }
 
     @Test func showsAndSelectsEachChannelInOneEffortCell() async throws {

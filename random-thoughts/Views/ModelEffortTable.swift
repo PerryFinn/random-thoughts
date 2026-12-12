@@ -308,7 +308,7 @@ private final class ScoreButton: NSButton {
             channelLabel?.textColor = enabled ? .secondaryLabelColor : .disabledControlTextColor
             window?.invalidateCursorRects(for: self)
         }
-        toolTip = enabled ? spokenLabel : "最多只能追踪 \(IntelligenceStore.selectionLimit) 项"
+        toolTip = enabled ? spokenLabel : "\(spokenLabel)\n最多只能追踪 \(IntelligenceStore.selectionLimit) 项"
     }
 
     override func resetCursorRects() {
