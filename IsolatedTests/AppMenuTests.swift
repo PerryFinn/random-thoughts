@@ -40,7 +40,7 @@ struct AppMenuTests {
     @available(macOS 27.0, *)
     func menuBarPanelClosesWhenTheSystemEndsTrackingAndCanReopen() throws {
         let item = NSStatusItem()
-        let presentation = MenuBarPresentation()
+        let presentation = MenuBarPresentation { _ in nil }
         presentation.attach(to: item)
         let delegate = try #require(item.expandedInterfaceDelegate)
 
@@ -53,6 +53,26 @@ struct AppMenuTests {
         #expect(presentation.isPresented)
         delegate.statusItemDidEndExpandedInterfaceSession(item, animated: true)
         #expect(!presentation.isPresented)
+    }
+
+    @Test func outsideClickDismissesPanelWithoutWaitingForMenuBarDeselection() throws {
+        var outsideClick: (@MainActor () -> Void)?
+        let presentation = MenuBarPresentation { dismiss in
+            outsideClick = dismiss
+            return { outsideClick = nil }
+        }
+
+        #expect(outsideClick == nil)
+        presentation.isPresented = true
+        let click = try #require(outsideClick)
+        click()
+        #expect(!presentation.isPresented)
+        #expect(outsideClick == nil)
+
+        presentation.isPresented = true
+        #expect(outsideClick != nil)
+        presentation.isPresented = false
+        #expect(outsideClick == nil)
     }
 
     @Test func openingSettingsFromMenuBarPanelDismissesThePanelFirst() {
