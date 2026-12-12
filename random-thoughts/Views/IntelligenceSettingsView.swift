@@ -27,29 +27,15 @@ struct IntelligenceSettingsView: View {
                 Button {
                     Task { await store.refresh() }
                 } label: {
-                    if store.isRefreshing {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        Label("刷新模型列表", systemImage: "arrow.clockwise")
-                    }
+                    Label(store.isRefreshing ? "正在刷新列表" : "刷新模型列表", systemImage: "arrow.clockwise")
                 }
                 .disabled(store.isRefreshing)
                 .pointerStyle(store.isRefreshing ? .default : .link)
             }
 
-            if store.points.isEmpty {
-                ContentUnavailableView {
-                    Label("暂无模型", systemImage: "wifi.exclamationmark")
-                } description: {
-                    Text(store.errorMessage ?? (store.isRefreshing ? "正在从 ModelDial 获取数据…" : "暂无评测数据"))
-                } actions: {
-                    Button("重试") {
-                        Task { await store.refresh() }
-                    }
-                    .pointerStyle(.link)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if store.points.isEmpty && !store.isRefreshing {
+                unavailableModels
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 VStack(spacing: 0) {
                     HStack {
@@ -71,12 +57,18 @@ struct IntelligenceSettingsView: View {
 
                     Divider()
 
-                    ModelEffortTable(store: store, modelIDs: models)
-                        .overlay {
-                            if models.isEmpty {
-                                ContentUnavailableView("未找到匹配的模型", systemImage: "magnifyingglass")
+                    if store.points.isEmpty {
+                        Text("正在从 ModelDial 获取数据…")
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        ModelEffortTable(store: store, modelIDs: models)
+                            .overlay {
+                                if models.isEmpty {
+                                    ContentUnavailableView("未找到匹配的模型", systemImage: "magnifyingglass")
+                                }
                             }
-                        }
+                    }
                 }
             }
 
@@ -97,6 +89,24 @@ struct IntelligenceSettingsView: View {
             }
         }
         .padding(20)
+    }
+
+    @ViewBuilder
+    private var unavailableModels: some View {
+        if let error = store.errorMessage {
+            ContentUnavailableView {
+                Label("无法加载模型列表", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(error)
+            } actions: {
+                Button("重试") {
+                    Task { await store.refresh() }
+                }
+                .pointerStyle(.link)
+            }
+        } else {
+            ContentUnavailableView("暂无评测数据", systemImage: "tablecells")
+        }
     }
 
     private var modelSearchField: some View {
