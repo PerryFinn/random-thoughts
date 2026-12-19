@@ -417,12 +417,10 @@ struct ProximityMonitoringTests {
     func onlyAWakeDuringTheRetryWindowCanUnlockAfterTheLastRequest(displayResponds: Bool) async throws {
         let environment = try IsolatedTestEnvironment()
         defer { environment.close() }
-        let (store, bluetooth, system) = startMonitoringWithPassword(in: environment)
-        store.setConfigurationValue(\.approachAction, to: .wakeAndUnlock)
+        let (store, _, system) = try returnAfterAutomaticLock(
+            in: environment, action: .wakeAndUnlock, displaySleeping: true
+        )
         let clock = environment.clock
-        bluetooth.sendReadings([-50, -50] + Array(repeating: -95, count: 12), startingAt: clock.now)
-        store.handleSystemEvent(.displaySleep)
-        bluetooth.sendReadings([-50, -50], startingAt: clock.now.addingTimeInterval(15))
 
         for attempt in 1...2 {
             await clock.waitForSleep(number: attempt)
@@ -431,10 +429,8 @@ struct ProximityMonitoringTests {
         await waitUntil(timeout: .seconds(1)) { system.wakeRequests == 3 }
         try #require(system.wakeRequests == 3)
         #expect(system.enteredPasswords.isEmpty)
-        if !displayResponds {
-            clock.advance(by: 60)
-            await Task.yield()
-        }
+        clock.advance(by: displayResponds ? 0.9 : 1.1)
+        await Task.yield()
         store.handleSystemEvent(.displayWake)
         store.handleSystemEvent(.displayWake)
         await waitUntil(timeout: .seconds(1)) { !system.enteredPasswords.isEmpty }
@@ -449,12 +445,10 @@ struct ProximityMonitoringTests {
     func wakeRetriesStopWhenNoLongerNeeded(interruption: WakeInterruption) async throws {
         let environment = try IsolatedTestEnvironment()
         defer { environment.close() }
-        let (store, bluetooth, system) = startMonitoringWithPassword(in: environment)
-        store.setConfigurationValue(\.approachAction, to: .wakeAndUnlock)
+        let (store, bluetooth, system) = try returnAfterAutomaticLock(
+            in: environment, action: .wakeAndUnlock, displaySleeping: true
+        )
         let clock = environment.clock
-        bluetooth.sendReadings([-50, -50] + Array(repeating: -95, count: 12), startingAt: clock.now)
-        store.handleSystemEvent(.displaySleep)
-        bluetooth.sendReadings([-50, -50], startingAt: clock.now.addingTimeInterval(15))
         try #require(system.wakeRequests == 1)
         await clock.waitForSleep(number: 1)
 
@@ -480,6 +474,14 @@ struct ProximityMonitoringTests {
 
     enum MissingRequirement: CaseIterable {
         case password, accessibility
+
+        @MainActor
+        func remove(from system: FakeProximitySystemController) {
+            switch self {
+            case .password: system.password = nil
+            case .accessibility: system.accessibilityTrusted = false
+            }
+        }
     }
 
     @Test(arguments: MissingRequirement.allCases)
@@ -489,10 +491,7 @@ struct ProximityMonitoringTests {
         let environment = try IsolatedTestEnvironment()
         defer { environment.close() }
         let (store, _, system) = try returnAfterAutomaticLock(in: environment)
-        switch missing {
-        case .password: system.password = nil
-        case .accessibility: system.accessibilityTrusted = false
-        }
+        missing.remove(from: system)
         await waitUntil(timeout: .seconds(2)) {
             !store.hasPassword || !store.accessibilityTrusted || store.lastError != nil
         }
@@ -555,13 +554,7 @@ struct ProximityMonitoringTests {
         bluetooth.sendReadings([-50, -50] + Array(repeating: -95, count: 12), startingAt: start)
         try #require(system.screenLocked)
         store.handleSystemEvent(.displaySleep)
-        func removeRequirement() {
-            switch missing {
-            case .password: system.password = nil
-            case .accessibility: system.accessibilityTrusted = false
-            }
-        }
-        if !lostWhileWaking { removeRequirement() }
+        if !lostWhileWaking { missing.remove(from: system) }
         bluetooth.sendReadings([-50, -50], startingAt: start.addingTimeInterval(15))
         try #require(system.wakeRequests == 1)
         await clock.waitForSleep(number: 1)
@@ -569,7 +562,7 @@ struct ProximityMonitoringTests {
         await waitUntil(timeout: .seconds(1)) { system.wakeRequests == 2 }
         #expect(system.wakeRequests == 2)
         if lostWhileWaking {
-            removeRequirement()
+            missing.remove(from: system)
             store.handleSystemEvent(.displayWake)
         }
         #expect(store.settingsSnapshot.hasPassword == (missing != .password))
@@ -948,15 +941,18 @@ struct ProximityMonitoringTests {
     }
 
     private func returnAfterAutomaticLock(
-        in environment: IsolatedTestEnvironment
+        in environment: IsolatedTestEnvironment,
+        action: ProximityApproachAction = .unlock,
+        displaySleeping: Bool = false
     ) throws -> (ProximityLockStore, FakeBluetoothController, FakeProximitySystemController) {
         let (store, bluetooth, system) = startMonitoringWithPassword(in: environment)
-        store.setConfigurationValue(\.approachAction, to: .unlock)
+        store.setConfigurationValue(\.approachAction, to: action)
         let start = environment.clock.now
         bluetooth.sendReadings([-50, -50] + Array(repeating: -95, count: 12), startingAt: start)
         try #require(system.lockRequests == 1)
         try #require(system.screenLocked)
         store.handleSystemEvent(.screenLocked)
+        if displaySleeping { store.handleSystemEvent(.displaySleep) }
         bluetooth.sendReadings([-50, -50], startingAt: start.addingTimeInterval(15))
         return (store, bluetooth, system)
     }
