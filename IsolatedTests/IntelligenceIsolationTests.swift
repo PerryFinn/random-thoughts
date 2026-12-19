@@ -7,12 +7,12 @@ struct IntelligenceIsolationTests {
     @Test func fetchesModelDialOverviewThroughInjectedTransport() async throws {
         let environment = try IsolatedTestEnvironment()
         defer { environment.close() }
-        let service = IntelligenceService(
-            session: environment.transport.session,
-            endpoint: environment.transport.endpoint
-        )
+        let service = environment.intelligenceService
 
-        let response = try await service.fetch()
+        guard case let .modified(response, _) = try await service.fetch(ifNoneMatch: nil) else {
+            Issue.record("Expected a full overview on the first request")
+            return
+        }
 
         #expect(response.points.map(\.id) == [
             "route-a:synthetic:xhigh", "route-a:synthetic:high", "route-b:synthetic:xhigh"
@@ -28,6 +28,36 @@ struct IntelligenceIsolationTests {
         #expect(environment.transport.requests.count == 1)
         #expect(request.url == environment.transport.endpoint)
         #expect(request.value(forHTTPHeaderField: "Accept") == "application/json")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: environment.directory.path).isEmpty)
+    }
+
+    @Test func revalidatesRestoredScoresAndClearsTheOfflineWarningWithoutReplacingSelections() async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let tag = #"W/"first""#
+        environment.transport.respond(with: SyntheticTransport.overview, headers: ["ETag": tag])
+        let original = environment.makeIntelligenceStore()
+        await original.refresh()
+        original.selectTopPoints()
+        #expect(environment.transport.requests.first?.value(forHTTPHeaderField: "If-None-Match") == nil)
+
+        let restored = environment.makeIntelligenceStore()
+        environment.transport.fail()
+        await restored.refresh()
+        #expect(restored.cachedDataWarning != nil)
+
+        environment.clock.advance(by: 1_800)
+        environment.transport.respond(with: Data(), statusCode: 304)
+        await restored.refresh()
+
+        #expect(environment.transport.requests.last?.value(forHTTPHeaderField: "If-None-Match") == tag)
+        #expect(restored.points == original.points)
+        #expect(restored.selectedPointIDs == original.selectedPointIDs)
+        #expect(restored.sourceUpdatedAt == original.sourceUpdatedAt)
+        #expect(restored.errorMessage == nil)
+        #expect(restored.lastRefreshAt == environment.clock.now)
+        #expect(environment.makeIntelligenceStore().lastRefreshAt == environment.clock.now)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: environment.directory.path).isEmpty)
     }
 
     @Test func usesSpokenFallbackOnlyForMissingScores() throws {
@@ -43,6 +73,53 @@ struct IntelligenceIsolationTests {
         for axis in IntelligenceAxis.allCases {
             #expect(complete.scoreAccessibilityText(for: axis) == complete.scoreText(for: axis))
         }
+    }
+
+    @Test func sendsOnlyTheTagOfTheLastSuccessfullyDecodedOverview() async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let transport = environment.transport
+        let store = environment.makeIntelligenceStore()
+        transport.respond(with: SyntheticTransport.overview, headers: ["ETag": "\"a\""])
+        await store.refresh()
+        transport.respond(with: Data("invalid".utf8), headers: ["ETag": "\"bad\""])
+        await store.refresh()
+        #expect(store.cachedDataWarning != nil)
+        #expect(store.batchID == "synthetic-batch")
+
+        transport.respond(with: Self.rankedModels, headers: ["ETag": "\"b\""])
+        await store.refresh()
+        #expect(transport.requests.last?.value(forHTTPHeaderField: "If-None-Match") == "\"a\"")
+        #expect(store.batchID == "search")
+        #expect(store.errorMessage == nil)
+
+        transport.respond(with: SyntheticTransport.overview)
+        await store.refresh()
+        #expect(transport.requests.last?.value(forHTTPHeaderField: "If-None-Match") == "\"b\"")
+        let restored = environment.makeIntelligenceStore()
+        #expect(restored.batchID == "synthetic-batch")
+        await restored.refresh()
+        #expect(transport.requests.last?.value(forHTTPHeaderField: "If-None-Match") == nil)
+    }
+
+    @Test func corruptCacheRequiresAFullResponseBeforeRevalidation() async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        environment.transport.respond(with: SyntheticTransport.overview, headers: ["ETag": "\"a\""])
+        await environment.makeIntelligenceStore().refresh()
+        environment.defaults.set(Data("invalid".utf8), forKey: "cachedModelDialOverviewV2")
+
+        let restored = environment.makeIntelligenceStore()
+        environment.transport.respond(with: Data(), statusCode: 304)
+        await restored.refresh()
+        #expect(environment.transport.requests.last?.value(forHTTPHeaderField: "If-None-Match") == nil)
+        #expect(restored.errorMessage != nil)
+        #expect(restored.points.isEmpty)
+
+        environment.transport.respond(with: SyntheticTransport.overview)
+        await restored.refresh()
+        #expect(restored.batchID == "synthetic-batch")
+        #expect(restored.errorMessage == nil)
     }
 
     @Test func refreshUsesFixedClockWithoutStartingInInitializer() async throws {
@@ -328,11 +405,10 @@ struct IntelligenceIsolationTests {
         let environment = try IsolatedTestEnvironment()
         defer { environment.close() }
         environment.transport.respond(with: Data("invalid-json".utf8), statusCode: statusCode)
-        let service = IntelligenceService(
-            session: environment.transport.session, endpoint: environment.transport.endpoint
-        )
+        let service = environment.intelligenceService
 
-        await #expect(throws: IntelligenceServiceError.self) { try await service.fetch() }
+        await #expect(throws: IntelligenceServiceError.self) { try await service.fetch(ifNoneMatch: nil) }
         #expect(environment.transport.requests.count == 1)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: environment.directory.path).isEmpty)
     }
 }

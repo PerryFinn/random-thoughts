@@ -22,10 +22,10 @@ final class SyntheticTransport: Sendable {
         SyntheticURLProtocol.routes.withLock { $0[endpoint]?.requests ?? [] }
     }
 
-    func respond(with data: Data, statusCode: Int = 200) {
+    func respond(with data: Data, statusCode: Int = 200, headers: [String: String] = [:]) {
         SyntheticURLProtocol.routes.withLock {
             let requests = $0[endpoint]?.requests ?? []
-            $0[endpoint] = .init(result: .success(data), statusCode: statusCode, requests: requests)
+            $0[endpoint] = .init(result: .success(data), statusCode: statusCode, headers: headers, requests: requests)
         }
     }
 
@@ -108,6 +108,7 @@ private final class SyntheticURLProtocol: URLProtocol, @unchecked Sendable {
         struct Reply: Sendable { let data: Data; let statusCode: Int }
         var result: Result<Data, URLError>
         var statusCode = 200
+        var headers: [String: String] = [:]
         var requests: [URLRequest] = []
         var replies: [Reply] = []
     }
@@ -137,7 +138,7 @@ private final class SyntheticURLProtocol: URLProtocol, @unchecked Sendable {
         switch route.result {
         case .success(let data):
             let response = HTTPURLResponse(
-                url: url, statusCode: route.statusCode, httpVersion: "HTTP/1.1", headerFields: nil
+                url: url, statusCode: route.statusCode, httpVersion: "HTTP/1.1", headerFields: route.headers
             )!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: data)

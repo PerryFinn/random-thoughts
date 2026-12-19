@@ -24,9 +24,19 @@ final class IsolatedTestEnvironment {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
+    var intelligenceService: IntelligenceService {
+        // URLSession download tasks ignore TMPDIR on macOS. Keep the fixture inside the test sandbox.
+        IntelligenceService(endpoint: transport.endpoint) { [transport, directory] request in
+            let (data, response) = try await transport.session.data(for: request)
+            let file = directory.appendingPathComponent(UUID().uuidString)
+            try data.write(to: file)
+            return (file, response)
+        }
+    }
+
     func makeIntelligenceStore() -> IntelligenceStore {
         IntelligenceStore(
-            fetchOverview: IntelligenceService(session: transport.session, endpoint: transport.endpoint).fetch,
+            fetchOverview: intelligenceService.fetch,
             defaults: defaults,
             now: { self.clock.now },
             sleep: { try await self.clock.sleep(for: $0) }

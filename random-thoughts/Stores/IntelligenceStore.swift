@@ -16,10 +16,11 @@ final class IntelligenceStore {
     private(set) var errorMessage: String?
     private var overview: IntelligenceResponse?
 
-    @ObservationIgnored private let fetchOverview: @Sendable () async throws -> IntelligenceResponse
+    @ObservationIgnored private let fetchOverview: @Sendable (String?) async throws -> IntelligenceService.Update
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let now: @MainActor @Sendable () -> Date
     @ObservationIgnored private let sleep: @MainActor @Sendable (TimeInterval) async throws -> Void
+    @ObservationIgnored private var overviewETag: String?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var hasSavedSelection: Bool
 
@@ -28,11 +29,12 @@ final class IntelligenceStore {
         static let legacySelectedPointIDs = "selectedPointIDs"
         // Earlier cached entries did not retain the product kind needed to filter bots.
         static let cachedResponse = "cachedModelDialOverviewV2"
+        static let cachedETag = "cachedModelDialOverviewV2ETag"
         static let lastRefreshAt = "lastModelDialRefreshAt"
     }
 
     init(
-        fetchOverview: @escaping @Sendable () async throws -> IntelligenceResponse,
+        fetchOverview: @escaping @Sendable (String?) async throws -> IntelligenceService.Update,
         defaults: UserDefaults,
         now: @escaping @MainActor @Sendable () -> Date,
         sleep: @escaping @MainActor @Sendable (TimeInterval) async throws -> Void
@@ -52,6 +54,7 @@ final class IntelligenceStore {
         if let cachedData = defaults.data(forKey: Keys.cachedResponse),
            let cachedResponse = try? JSONDecoder().decode(IntelligenceResponse.self, from: cachedData) {
             apply(cachedResponse)
+            overviewETag = defaults.string(forKey: Keys.cachedETag)
         }
 
         lastRefreshAt = defaults.object(forKey: Keys.lastRefreshAt) as? Date
@@ -199,14 +202,16 @@ final class IntelligenceStore {
         defer { isRefreshing = false }
 
         do {
-            let response = try await fetchOverview()
-            apply(response)
+            if case let .modified(response, eTag) = try await fetchOverview(overviewETag) {
+                apply(response)
+                overviewETag = eTag
+                if let encoded = try? JSONEncoder().encode(response) {
+                    defaults.set(encoded, forKey: Keys.cachedResponse)
+                    defaults.set(eTag, forKey: Keys.cachedETag)
+                }
+            }
             lastRefreshAt = now()
             errorMessage = nil
-
-            if let encoded = try? JSONEncoder().encode(response) {
-                defaults.set(encoded, forKey: Keys.cachedResponse)
-            }
             defaults.set(lastRefreshAt, forKey: Keys.lastRefreshAt)
             AppTelemetry.refresh.info(
                 "Refresh succeeded; pointCount=\(self.points.count, privacy: .public)"
@@ -266,7 +271,7 @@ final class IntelligenceStore {
 extension IntelligenceStore {
     convenience init(previewing response: IntelligenceResponse, defaults: UserDefaults) {
         self.init(
-            fetchOverview: { response }, defaults: defaults,
+            fetchOverview: { _ in .modified(response, eTag: nil) }, defaults: defaults,
             now: { .now }, sleep: { _ in throw CancellationError() }
         )
         apply(response)

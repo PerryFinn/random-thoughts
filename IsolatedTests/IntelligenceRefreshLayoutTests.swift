@@ -9,11 +9,11 @@ struct IntelligenceRefreshLayoutTests {
         let environment = try IsolatedTestEnvironment()
         defer { environment.close() }
         let clock = environment.clock
-        let service = IntelligenceService(session: environment.transport.session, endpoint: environment.transport.endpoint)
+        let service = environment.intelligenceService
         let store = IntelligenceStore(
-            fetchOverview: {
+            fetchOverview: { eTag in
                 try await clock.sleep(for: 1)
-                return try await service.fetch()
+                return try await service.fetch(ifNoneMatch: eTag)
             },
             defaults: environment.defaults, now: { clock.now }, sleep: { _ in throw CancellationError() }
         )
