@@ -1,7 +1,6 @@
 #include "SystemBridge.h"
 
 #include <CoreFoundation/CoreFoundation.h>
-#include <IOKit/IOKitLib.h>
 #include <IOKit/pwr_mgt/IOPMLib.h>
 
 extern int SACLockScreenImmediate(void);
@@ -27,22 +26,6 @@ void RTWakeDisplay(void)
         kIOPMUserActiveLocal,
         &assertionID
     );
-}
-
-void RTSleepDisplay(void)
-{
-    io_registry_entry_t registryEntry = IORegistryEntryFromPath(
-        kIOMainPortDefault,
-        "IOService:/IOResources/IODisplayWrangler"
-    );
-    if (registryEntry) {
-        IORegistryEntrySetCFProperty(
-            registryEntry,
-            CFSTR("IORequestIdle"),
-            kCFBooleanTrue
-        );
-        IOObjectRelease(registryEntry);
-    }
 }
 
 int RTLockScreenImmediate(void)

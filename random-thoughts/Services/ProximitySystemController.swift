@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Foundation
+import OSLog
 import Security
 import ServiceManagement
 import UserNotifications
@@ -137,7 +138,16 @@ final class ProximitySystemController: NSObject, ProximitySystemControlling {
     }
 
     func sleepDisplay() {
-        RTSleepDisplay()
+        let logger = AppTelemetry.proximity
+        do {
+            try Process.run(URL(fileURLWithPath: "/usr/bin/pmset"), arguments: ["displaysleepnow"]) { process in
+                if process.terminationStatus != 0 {
+                    logger.error("Display sleep failed with status \(process.terminationStatus)")
+                }
+            }
+        } catch {
+            logger.error("Could not start pmset for display sleep")
+        }
     }
 
     func wakeDisplay() {

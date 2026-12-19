@@ -12,7 +12,6 @@ typedef enum {
 typedef void (^RTNowPlayingStateHandler)(bool isPlaying);
 
 void RTWakeDisplay(void);
-void RTSleepDisplay(void);
 int RTLockScreenImmediate(void);
 void RTGetNowPlayingApplicationIsPlaying(
     dispatch_queue_t queue,
