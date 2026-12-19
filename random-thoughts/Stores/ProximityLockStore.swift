@@ -28,7 +28,8 @@ final class ProximityLockStore {
     private var devicePickerState = ProximityDevicePickerState()
 
     @ObservationIgnored private let defaults: UserDefaults
-    @ObservationIgnored private let systemController: ProximitySystemControlling
+    @ObservationIgnored private lazy var systemController: ProximitySystemControlling = ProximitySystemController()
+    @ObservationIgnored private let ownsBluetoothController: Bool
     @ObservationIgnored private var bluetoothController: ProximityBluetoothControlling?
     @ObservationIgnored private var eventMonitor: ProximitySystemEventMonitor?
     @ObservationIgnored private var wakeTask: Task<Void, Never>?
@@ -58,7 +59,7 @@ final class ProximityLockStore {
     ) {
         self.defaults = defaults
         self.bluetoothController = bluetoothController
-        self.systemController = systemController ?? ProximitySystemController()
+        ownsBluetoothController = bluetoothController == nil
         deviceAliases = defaults.dictionary(forKey: Keys.deviceAliases) as? [String: String] ?? [:]
 
         if let data = defaults.data(forKey: Keys.configuration),
@@ -68,7 +69,10 @@ final class ProximityLockStore {
             configuration = .default
         }
 
-        refreshSecurityState()
+        if let systemController {
+            self.systemController = systemController
+            refreshSecurityState()
+        }
     }
 
 #if DEBUG
@@ -156,7 +160,22 @@ final class ProximityLockStore {
     func start() {
         guard !started else { return }
         started = true
+        checkForUpdatesIfNeeded()
+        if configuration.selectedDeviceID != nil || bluetoothController != nil {
+            prepareBluetooth()
+            bluetoothController?.startMonitoring(deviceID: configuration.selectedDeviceID)
+        }
+        guard configuration.selectedDeviceID != nil else { return }
+        observeSystemEvents()
+        if configuration.lockRSSI != nil {
+            systemController.requestNotificationAuthorization()
+        }
+        refreshSecurityState()
+        promptForPasswordIfNeeded()
+        AppTelemetry.proximity.info("Proximity lock module started")
+    }
 
+    private func prepareBluetooth() {
         let bluetooth = bluetoothController
             ?? ProximityBluetoothController(configuration: configuration)
         bluetoothController = bluetooth
@@ -164,24 +183,22 @@ final class ProximityLockStore {
             self?.handleBluetoothEvent(event)
         }
         bluetooth.apply(configuration: configuration)
-        bluetooth.startMonitoring(deviceID: configuration.selectedDeviceID)
+    }
 
+    private func releaseIdleBluetooth() {
+        guard ownsBluetoothController, !isScanning, configuration.selectedDeviceID == nil else { return }
+        bluetoothController = nil
+        bluetoothState = .unknown
+        devices = []
+    }
+
+    private func observeSystemEvents() {
+        guard eventMonitor == nil else { return }
         let eventMonitor = ProximitySystemEventMonitor()
         eventMonitor.handler = { [weak self] event in
             self?.handleSystemEvent(event)
         }
         self.eventMonitor = eventMonitor
-
-        if configuration.selectedDeviceID != nil,
-           configuration.lockRSSI != nil {
-            systemController.requestNotificationAuthorization()
-        }
-        refreshSecurityState()
-        checkForUpdatesIfNeeded()
-
-        promptForPasswordIfNeeded()
-
-        AppTelemetry.proximity.info("Proximity lock module started")
     }
 
     func updateConfiguration(_ newValue: ProximityConfiguration) {
@@ -189,9 +206,14 @@ final class ProximityLockStore {
         let oldDeviceID = configuration.selectedDeviceID
         configuration = Self.normalized(newValue)
         saveConfiguration()
-        bluetoothController?.apply(configuration: configuration)
+        if started, configuration.selectedDeviceID != nil, bluetoothController == nil {
+            prepareBluetooth()
+        } else {
+            bluetoothController?.apply(configuration: configuration)
+        }
 
         if oldDeviceID != configuration.selectedDeviceID {
+            if started, configuration.selectedDeviceID != nil { observeSystemEvents() }
             cancelPendingUnlock()
             bluetoothController?.startMonitoring(deviceID: configuration.selectedDeviceID)
             latestRSSI = nil
@@ -200,6 +222,7 @@ final class ProximityLockStore {
             if configuration.selectedDeviceID == nil {
                 wakeTask?.cancel()
                 wakeTask = nil
+                releaseIdleBluetooth()
             }
         }
         if configuration.unlockRSSI == nil || configuration.wakeWithoutUnlocking {
@@ -250,6 +273,7 @@ final class ProximityLockStore {
     }
 
     func beginDeviceSelection() {
+        if bluetoothController == nil { prepareBluetooth() }
         devicePickerState.reset(
             currentDevices: devices.map(makeDevicePickerEntry),
             selectedDevice: selectedDevicePickerEntry
@@ -268,12 +292,16 @@ final class ProximityLockStore {
     }
 
     func endDeviceSelection() {
+        guard isScanning else { return }
         isScanning = false
         bluetoothController?.stopScanning()
+        devicePickerState = ProximityDevicePickerState()
+        releaseIdleBluetooth()
     }
 
     func lockNow() {
         guard !systemController.isScreenLocked else { return }
+        observeSystemEvents()
         cancelPendingUnlock()
         manualLock = true
         pauseNowPlayingIfNeeded()
