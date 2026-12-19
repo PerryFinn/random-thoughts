@@ -4,7 +4,7 @@ import Observation
 @MainActor
 @Observable
 final class CodexResetStore {
-    struct Settings: Codable, Equatable {
+    nonisolated struct Settings: Sendable, Codable, Equatable {
         static let defaultRefreshMinutes = 15
         static let refreshMinuteOptions = [defaultRefreshMinutes, 30, 60]
 

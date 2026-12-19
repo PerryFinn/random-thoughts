@@ -63,7 +63,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild \
 
 ## 隔离边界
 
-- SwiftPM 的 `random_thoughts` 库直接编译清单列出的生产 Swift 文件。缩放测试调用 `AppWindowCoordinator.showSettings()`，在窗口显示前验证初始尺寸、最小尺寸和宽高调整。生产入口、应用 Delegate、菜单栏状态项、蓝牙和系统操作适配器由 Xcode 应用目标编译。
+- SwiftPM 的 `random_thoughts` 库直接编译清单列出的生产 Swift 文件。缩放测试调用 `AppWindowCoordinator.showSettings()`，在窗口显示前验证初始尺寸、最小尺寸和宽高调整。设置通信测试用同一进程内的一对管道验证消息分段、顺序与断开。生产入口、应用 Delegate、菜单栏状态项、蓝牙和系统操作适配器由 Xcode 应用目标编译。
 - 模型监控在生产环境用 URLSession 下载文件，再尝试映射文件以解码。隔离测试把合成响应写入各自的临时目录，验证成功、304 和失败时的文件清理。测试使用独立的 UserDefaults，通过调度屏障推进固定时钟。
 - 只有缓存可解码且有 ETag 时，模型刷新请求才发送 `If-None-Match`。验证 304 保留原评分和选择、更新刷新时间并清除失败提示。旧缓存缺少 ETag 时仍可显示，下一次刷新会请求完整数据。
 - 蓝牙信号、设备信息读取、解锁确认和密码更新使用合成读数、通知时间和钥匙串返回码测试。设备名称和按钮通过隐藏窗口验证。系统确认解锁后才执行对应的事件脚本和恢复播放。

@@ -1,6 +1,6 @@
 import Foundation
 
-struct ProximityDeviceSelection: Equatable, Sendable {
+struct ProximityDeviceSelection: Codable, Equatable, Sendable {
     let id: UUID
     let reportedName: String
 }
@@ -25,7 +25,7 @@ enum ProximityDeviceSignal: Equatable, Sendable {
     }
 }
 
-struct ProximityDevicePickerEntry: Identifiable, Equatable, Sendable {
+struct ProximityDevicePickerEntry: Codable, Identifiable, Equatable, Sendable {
     static let signalFreshnessInterval: TimeInterval = 10
 
     var selection: ProximityDeviceSelection

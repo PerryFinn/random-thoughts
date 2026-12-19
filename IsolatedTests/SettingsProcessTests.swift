@@ -5,6 +5,60 @@ import Testing
 
 @MainActor
 struct SettingsProcessTests {
+    @Test func settingsChannelDeliversLargeAndConsecutiveUpdatesInOrder() async throws {
+        let forward = Pipe()
+        let backward = Pipe()
+        let sender = SettingsChannel<SettingsUpdate, SettingsRequest>(
+            input: backward.fileHandleForReading, output: forward.fileHandleForWriting
+        )
+        let receiver = SettingsChannel<SettingsRequest, SettingsUpdate>(
+            input: forward.fileHandleForReading, output: backward.fileHandleForWriting
+        )
+        defer {
+            sender.stop()
+            receiver.stop()
+        }
+        let alias = String(repeating: "设备\n", count: 20_000)
+        var names: [String] = []
+        var closedOn: SettingsRoute?
+        var disconnects = 0
+        receiver.start { request in
+            if case let .proximity(.rename(name)) = request { names.append(name) }
+            if case let .closing(route) = request { closedOn = route }
+        } disconnected: {
+            disconnects += 1
+        }
+        sender.send(.proximity(.rename(alias)))
+        sender.send(.proximity(.rename("最后一条")))
+        sender.send(.closing(.proximityUnlock))
+        sender.stop()
+        for _ in 0..<100 where disconnects == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(names == [alias, "最后一条"])
+        #expect(closedOn == .proximityUnlock)
+        #expect(disconnects == 1)
+    }
+
+    @Test func quitIsFlushedBeforeExitButNeverSentOnWindowClose() throws {
+        for closingOnly in [true, false] {
+            let input = Pipe()
+            let output = Pipe()
+            let channel = SettingsChannel<SettingsUpdate, SettingsRequest>(
+                input: input.fileHandleForReading, output: output.fileHandleForWriting
+            )
+            if closingOnly { channel.stop() }
+            channel.sendBeforeExit(.quit)
+            channel.stop()
+            let data = try output.fileHandleForReading.readToEnd() ?? Data()
+            if closingOnly {
+                #expect(data.isEmpty)
+            } else if case .quit = try JSONDecoder().decode(SettingsRequest.self, from: data) {
+                continue
+            } else {
+                Issue.record("Unexpected last request")
+            }
+        }
+    }
+
     @Test func panelDropsItsViewTreeWhenDismissed() throws {
         _ = NSApplication.shared
         let panel = MenuBarWindow()

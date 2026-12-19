@@ -79,7 +79,7 @@ private struct SettingsSplitWidth: NSViewRepresentable {
     }
 }
 
-enum SettingsRoute: CaseIterable, Hashable, Identifiable {
+nonisolated enum SettingsRoute: Codable, Sendable, CaseIterable, Hashable, Identifiable {
     case intelligence
     case codexReset
     case proximityUnlock

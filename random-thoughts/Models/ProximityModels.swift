@@ -7,7 +7,7 @@ struct ProximityDevice: Identifiable, Hashable, Sendable {
     var lastSeenAt = Date()
 }
 
-enum ProximityBluetoothState: Equatable, Sendable {
+enum ProximityBluetoothState: Codable, Equatable, Sendable {
     case unknown
     case resetting
     case unsupported
