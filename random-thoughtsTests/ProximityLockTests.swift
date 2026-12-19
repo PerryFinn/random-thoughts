@@ -394,7 +394,7 @@ struct ProximityLockTests {
         #expect(
             ProximityAutomaticUnlockPolicy.shouldAttempt(
                 configuration: configuration,
-                manualLock: false,
+                hasEnteredPassword: false,
                 isPresent: true,
                 systemSleeping: false,
                 displaySleeping: false
@@ -407,7 +407,7 @@ struct ProximityLockTests {
         #expect(
             !ProximityAutomaticUnlockPolicy.shouldAttempt(
                 configuration: configuration,
-                manualLock: false,
+                hasEnteredPassword: false,
                 isPresent: true,
                 systemSleeping: false,
                 displaySleeping: false

@@ -130,13 +130,13 @@ enum ProximityAutomaticUnlockPolicy {
 
     static func shouldAttempt(
         configuration: ProximityConfiguration,
-        manualLock: Bool,
+        hasEnteredPassword: Bool,
         isPresent: Bool,
         systemSleeping: Bool,
         displaySleeping: Bool
     ) -> Bool {
         isEnabled(configuration: configuration)
-            && !manualLock
+            && !hasEnteredPassword
             && isPresent
             && !systemSleeping
             && !displaySleeping
@@ -149,8 +149,10 @@ struct ProximityScreenUnlockPolicy {
     private var passwordEnteredAt: Date?
     private var handledUnlock = false
 
+    var hasEnteredPassword: Bool { passwordEnteredAt != nil }
+
     mutating func screenDidLock() {
-        passwordEnteredAt = nil
+        // Lock notifications can repeat. Only a confirmed unlock clears the attempt.
         handledUnlock = false
     }
 

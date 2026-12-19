@@ -39,12 +39,12 @@ final class ProximityLockStore {
     @ObservationIgnored private var updateTask: Task<Void, Never>?
 #endif
     @ObservationIgnored private var wakeTask: Task<Void, Never>?
+    @ObservationIgnored private var unlockOnWakeDeviceID: UUID?
     @ObservationIgnored private var unlockTask: Task<Void, Never>?
     @ObservationIgnored private var started = false
     @ObservationIgnored private var displaySleeping = false
     @ObservationIgnored private var systemSleeping = false
     @ObservationIgnored private var inScreensaver = false
-    @ObservationIgnored private var manualLock = false
     @ObservationIgnored private var nowPlayingWasPlaying = false
     @ObservationIgnored private var unlockCycle = ProximityScreenUnlockPolicy()
     @ObservationIgnored private var unlockConfirmationTask: Task<Void, Never>?
@@ -308,7 +308,6 @@ final class ProximityLockStore {
         guard !systemController.isScreenLocked else { return }
         observeSystemEvents()
         cancelPendingUnlock()
-        manualLock = true
         pauseNowPlayingIfNeeded()
         performLock(reason: nil)
     }
@@ -374,6 +373,7 @@ final class ProximityLockStore {
     }
 
     private func handleBluetoothEvent(_ event: ProximityBluetoothEvent) {
+        let previousPresence = detector.state
         switch event {
         case .state(let state):
             let previousState = bluetoothState
@@ -402,7 +402,7 @@ final class ProximityLockStore {
             let result = detector.receive(rssi: rssi, at: date, configuration: configuration)
             latestRSSI = result.estimatedRSSI
             signalIsActive = active
-            if let reason = result.transition { handlePresence(reason) }
+            if let reason = result.transition { handlePresence(reason, from: previousPresence) }
 
         case .tick(let date):
             guard configuration.selectedDeviceID != nil, bluetoothState == .poweredOn else { return }
@@ -411,7 +411,7 @@ final class ProximityLockStore {
                 latestRSSI = nil
                 signalIsActive = false
             }
-            if let reason = result.transition { handlePresence(reason) }
+            if let reason = result.transition { handlePresence(reason, from: previousPresence) }
         }
     }
 
@@ -451,20 +451,27 @@ final class ProximityLockStore {
         )
     }
 
-    private func handlePresence(_ reason: ProximityPresenceReason) {
+    private func handlePresence(
+        _ reason: ProximityPresenceReason,
+        from previousState: ProximityPresenceDetector.State
+    ) {
         if reason == .close {
             if configuration.automaticLockEnabled {
                 systemController.removeLockNotification()
             }
-            guard configuration.approachAction != .disabled else { return }
+            guard previousState == .away, !systemSleeping,
+                  let deviceID = configuration.selectedDeviceID else { return }
 
-            if displaySleeping,
-               !systemSleeping,
-               configuration.approachAction.wakesDisplay {
+            if displaySleeping {
+                guard configuration.approachAction.wakesDisplay else { return }
+                if configuration.approachAction.unlocks, systemController.isScreenLocked {
+                    unlockOnWakeDeviceID = deviceID
+                }
                 systemController.wakeDisplay()
                 startWakeRetryTimer()
+            } else {
+                tryUnlockScreen(for: deviceID)
             }
-            tryUnlockScreen()
             return
         }
 
@@ -473,7 +480,6 @@ final class ProximityLockStore {
             pauseNowPlayingIfNeeded()
             performLock(reason: reason)
         }
-        manualLock = false
     }
 
     private func performLock(reason: ProximityPresenceReason?) {
@@ -497,10 +503,8 @@ final class ProximityLockStore {
         }
     }
 
-    private func tryUnlockScreen() {
-        guard canAttemptAutomaticUnlock else {
-            return
-        }
+    private func tryUnlockScreen(for deviceID: UUID) {
+        guard canAttemptAutomaticUnlock(for: deviceID) else { return }
 
         if inScreensaver {
             systemController.sendEscapeKey()
@@ -511,8 +515,7 @@ final class ProximityLockStore {
             try? await Task.sleep(for: .milliseconds(500))
             guard let self,
                   !Task.isCancelled,
-                  self.canAttemptAutomaticUnlock,
-                  self.systemController.isScreenLocked else {
+                  self.canAttemptAutomaticUnlock(for: deviceID) else {
                 return
             }
 
@@ -523,13 +526,12 @@ final class ProximityLockStore {
             }
 
             do {
-                guard let password = try self.systemController.fetchPassword() else {
+                guard let password = try self.systemController.fetchPassword(), !password.isEmpty else {
                     self.lastError = "尚未设置 macOS 登录密码，无法自动解锁。"
                     return
                 }
                 guard !Task.isCancelled,
-                      self.canAttemptAutomaticUnlock,
-                      self.systemController.isScreenLocked,
+                      self.canAttemptAutomaticUnlock(for: deviceID),
                       self.systemController.isAccessibilityTrusted else {
                     return
                 }
@@ -567,10 +569,11 @@ final class ProximityLockStore {
 
         case .displayWake:
             displaySleeping = false
-            // A display notification can finish a requested wake, but cannot establish a return.
-            guard wakeTask != nil else { return }
             cancelPendingWake()
-            tryUnlockScreen()
+            if let deviceID = unlockOnWakeDeviceID {
+                unlockOnWakeDeviceID = nil
+                tryUnlockScreen(for: deviceID)
+            }
 
         case .systemSleep:
             cancelPendingApproachActions()
@@ -624,8 +627,11 @@ final class ProximityLockStore {
         } else if ProximityAutomaticUnlockPolicy.isEnabled(configuration: configuration) {
             systemController.runEventScript(argument: "intruded", rssi: latestRSSI)
         }
+        if detector.state == .away || detector.state == .lost {
+            resetMonitoringState()
+            systemController.removeLockNotification()
+        }
         resumeNowPlayingIfNeeded()
-        manualLock = false
         checkForUpdatesIfNeeded()
     }
 
@@ -640,14 +646,15 @@ final class ProximityLockStore {
         }
     }
 
-    private var canAttemptAutomaticUnlock: Bool {
-        ProximityAutomaticUnlockPolicy.shouldAttempt(
+    private func canAttemptAutomaticUnlock(for deviceID: UUID) -> Bool {
+        guard configuration.selectedDeviceID == deviceID else { return false }
+        return ProximityAutomaticUnlockPolicy.shouldAttempt(
             configuration: configuration,
-            manualLock: manualLock,
+            hasEnteredPassword: unlockCycle.hasEnteredPassword,
             isPresent: isPresent,
             systemSleeping: systemSleeping,
             displaySleeping: displaySleeping
-        )
+        ) && systemController.isScreenLocked
     }
 
     private func cancelPendingApproachActions() {
@@ -656,6 +663,7 @@ final class ProximityLockStore {
     }
 
     private func cancelPendingUnlock() {
+        unlockOnWakeDeviceID = nil
         unlockTask?.cancel()
         unlockTask = nil
     }
@@ -668,6 +676,9 @@ final class ProximityLockStore {
     private func refreshSecurityState() {
         hasPassword = systemController.containsPassword
         accessibilityTrusted = systemController.isAccessibilityTrusted
+        if !hasPassword || !accessibilityTrusted {
+            cancelPendingUnlock()
+        }
         launchAtLoginRequested = systemController.isLaunchAtLoginRequested
     }
 

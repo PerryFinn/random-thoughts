@@ -41,6 +41,7 @@ final class FakeProximitySystemController: ProximitySystemControlling {
     var accessibilityTrusted = true
     var launchAtLoginRequested = false
     var lockRequests = 0
+    var wakeRequests = 0
     var notifiedReasons: [ProximityPresenceReason] = []
     var lockNotification: ProximityPresenceReason?
     var scriptEvents: [String] = []
@@ -71,7 +72,7 @@ final class FakeProximitySystemController: ProximitySystemControlling {
         screenLocked = true
     }
 
-    func wakeDisplay() {}
+    func wakeDisplay() { wakeRequests += 1 }
     func sendEscapeKey() {}
     func enterPassword(_ password: String) { enteredPasswords.append(password) }
     func pauseNowPlaying(completion: @escaping (Bool) -> Void) { completion(wasPlaying) }
@@ -98,6 +99,8 @@ func waitUntil(
     timeout: Duration,
     condition: () -> Bool
 ) async {
+    // Let queued MainActor work start before measuring the timeout.
+    await Task.yield()
     let clock = ContinuousClock()
     let deadline = clock.now.advanced(by: timeout)
     while !condition(), clock.now < deadline {
