@@ -40,6 +40,7 @@ final class ProximityLockStore {
     @ObservationIgnored private var updateTask: Task<Void, Never>?
 #endif
     @ObservationIgnored private var wakeTask: Task<Void, Never>?
+    @ObservationIgnored private var storedPasswordIsEmpty = false
     @ObservationIgnored private var unlockEligibleOnReturn = false
     @ObservationIgnored private var unlockOnWakeDeviceID: UUID?
     @ObservationIgnored private var unlockTask: Task<Void, Never>?
@@ -339,6 +340,7 @@ final class ProximityLockStore {
         guard !password.isEmpty else { return }
         do {
             try systemController.storePassword(password)
+            storedPasswordIsEmpty = false
             lastError = nil
         } catch {
             lastError = error.localizedDescription
@@ -618,7 +620,9 @@ final class ProximityLockStore {
             guard self.accessibilityTrusted else { return }
 
             do {
-                guard let password = try self.systemController.fetchPassword(), !password.isEmpty else {
+                let password = try self.systemController.fetchPassword()
+                guard let password, !password.isEmpty else {
+                    self.storedPasswordIsEmpty = password?.isEmpty == true
                     self.hasPassword = false
                     return
                 }
@@ -786,7 +790,10 @@ final class ProximityLockStore {
     }
 
     private func refreshUnlockRequirements() {
-        hasPassword = systemController.containsPassword
+        // Checking for a keychain item does not read its contents.
+        let hasItem = systemController.containsPassword
+        if !hasItem { storedPasswordIsEmpty = false }
+        hasPassword = hasItem && !storedPasswordIsEmpty
         accessibilityTrusted = systemController.isAccessibilityTrusted
         if !hasPassword || !accessibilityTrusted {
             // Repairing a requirement cannot authorize a departure that already happened.

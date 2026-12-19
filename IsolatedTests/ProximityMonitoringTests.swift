@@ -506,6 +506,22 @@ struct ProximityMonitoringTests {
         #expect(system.accessibilityPermissionRequests == 0)
     }
 
+    @Test func refreshingSettingsKeepsAnEmptyPasswordUnavailableUntilReplaced() async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let (store, _, system) = try returnAfterAutomaticLock(in: environment)
+        system.password = ""
+        await waitUntil(timeout: .seconds(2)) { !store.hasPassword }
+        try #require(!store.hasPassword)
+        store.handleSettings(.refreshSystemState)
+        #expect(store.settingsSnapshot.automaticUnlockPaused)
+        #expect(!store.settingsSnapshot.hasPassword)
+        #expect(store.settingsSnapshot.lastError == nil)
+        store.setPassword("replacement")
+        #expect(!store.settingsSnapshot.automaticUnlockPaused)
+        #expect(system.enteredPasswords.isEmpty)
+    }
+
     @Test(arguments: MissingRequirement.allCases)
     func repairingUnlockWhileAwayKeepsTheCurrentReturnWakeOnly(missing: MissingRequirement) async throws {
         let environment = try IsolatedTestEnvironment()
@@ -747,7 +763,7 @@ struct ProximityMonitoringTests {
     }
 
     enum InputChange: CaseIterable {
-        case unlocked, disabled, passwordDeleted, emptyPassword, permissionRevoked, signalLost, bluetoothOff
+        case unlocked, disabled, passwordDeleted, permissionRevoked, signalLost, bluetoothOff
     }
 
     @Test(arguments: InputChange.allCases)
@@ -766,8 +782,6 @@ struct ProximityMonitoringTests {
         case .passwordDeleted:
             store.deletePassword()
             store.setPassword("replacement")
-        case .emptyPassword:
-            system.password = ""
         case .permissionRevoked:
             system.accessibilityTrusted = false
             store.refreshSystemState()
