@@ -88,16 +88,7 @@ struct ProximityMonitoringTests {
     func stayingNearbyThroughRepeatedWakesDoesNotEnterThePassword(source: LockSource) async throws {
         let environment = try IsolatedTestEnvironment()
         defer { environment.close() }
-        let (store, bluetooth, system) = startMonitoringWithPassword(in: environment)
-        store.setConfigurationValue(\.approachAction, to: .wakeAndUnlock)
-        let start = environment.clock.now
-        bluetooth.sendReadings([-50, -50], startingAt: start)
-        if source == .manual {
-            store.lockNow()
-        } else {
-            system.screenLocked = true
-        }
-        store.handleSystemEvent(.screenLocked)
+        let (store, bluetooth, system) = try lockWithoutDeparture(source, in: environment)
         store.handleSystemEvent(.displaySleep)
         store.handleSystemEvent(.displayWake)
         await waitUntil(timeout: .seconds(1)) { !system.enteredPasswords.isEmpty }
@@ -106,7 +97,7 @@ struct ProximityMonitoringTests {
         store.handleSystemEvent(.displaySleep)
         store.handleSystemEvent(.systemWake)
         store.handleSystemEvent(.displayWake)
-        bluetooth.sendReadings([-50, -50], startingAt: start.addingTimeInterval(5))
+        bluetooth.sendReadings([-50, -50], startingAt: environment.clock.now.addingTimeInterval(5))
         await waitUntil(timeout: .seconds(2)) { !system.enteredPasswords.isEmpty }
         #expect(store.isPresent)
         #expect(system.enteredPasswords.isEmpty)
@@ -116,22 +107,9 @@ struct ProximityMonitoringTests {
     func signalRecoveryWithoutDepartureKeepsTheScreenLocked(source: LockSource) async throws {
         let environment = try IsolatedTestEnvironment()
         defer { environment.close() }
-        let (store, bluetooth, system) = startMonitoringWithPassword(in: environment)
-        store.setConfigurationValue(\.approachAction, to: .wakeAndUnlock)
+        let (store, bluetooth, system) = try lockWithoutDeparture(source, in: environment)
         let start = environment.clock.now
-        bluetooth.sendReadings([-50, -50], startingAt: start)
-        switch source {
-        case .manual: store.lockNow()
-        case .macOS: system.screenLocked = true
-        case .automatic: break
-        }
-        if source != .automatic { store.handleSystemEvent(.screenLocked) }
-        bluetooth.send(.tick(start.addingTimeInterval(62)))
-        if source == .automatic {
-            #expect(system.lockNotification == .lost)
-            store.handleSystemEvent(.screenLocked)
-        }
-        #expect(system.screenLocked)
+        if source != .automatic { bluetooth.send(.tick(start.addingTimeInterval(62))) }
         store.handleSystemEvent(.displaySleep)
         bluetooth.sendReadings([-50, -50], startingAt: start.addingTimeInterval(65))
         #expect(store.isPresent)
@@ -258,6 +236,34 @@ struct ProximityMonitoringTests {
         #expect(store.isPresent)
         bluetooth.sendReadings(Array(repeating: -95, count: 12), startingAt: start.addingTimeInterval(135))
         #expect(system.lockRequests == 2)
+        #expect(system.lockNotification == .away)
+    }
+
+    @Test(arguments: [LockSource.manual, .macOS])
+    func manualUnlockDuringSignalLossCancelsTheOldTimeout(source: LockSource) throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let (store, bluetooth, system) = try lockWithoutDeparture(source, in: environment)
+        let start = environment.clock.now
+        bluetooth.send(.tick(start.addingTimeInterval(60)))
+        let requestsBeforeUnlock = system.lockRequests
+        system.screenLocked = false
+        store.handleSystemEvent(.screenUnlocked, at: start.addingTimeInterval(60))
+        #expect(store.statusText == "等待设备")
+        bluetooth.send(.tick(start.addingTimeInterval(61)))
+        bluetooth.send(.tick(start.addingTimeInterval(121)))
+        #expect(system.lockRequests == requestsBeforeUnlock)
+    }
+
+    @Test func manualUnlockWithAFreshNearbySignalKeepsAutomaticLockEnabled() throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let (store, bluetooth, system) = try lockWithoutDeparture(.macOS, in: environment)
+        let start = environment.clock.now
+        system.screenLocked = false
+        store.handleSystemEvent(.screenUnlocked, at: start.addingTimeInterval(6))
+        #expect(store.isPresent)
+        bluetooth.sendReadings(Array(repeating: -95, count: 12), startingAt: start.addingTimeInterval(7))
         #expect(system.lockNotification == .away)
     }
 
@@ -433,6 +439,26 @@ struct ProximityMonitoringTests {
         #expect(settings.lockDelay == 5)
         #expect(settings.signalTimeout == 60)
         #expect(system.passwordPrompts == 0)
+    }
+
+    private func lockWithoutDeparture(
+        _ source: LockSource,
+        in environment: IsolatedTestEnvironment
+    ) throws -> (ProximityLockStore, FakeBluetoothController, FakeProximitySystemController) {
+        let (store, bluetooth, system) = startMonitoringWithPassword(in: environment)
+        store.setConfigurationValue(\.approachAction, to: .wakeAndUnlock)
+        let start = environment.clock.now
+        bluetooth.sendReadings([-50, -50], startingAt: start)
+        switch source {
+        case .manual: store.lockNow()
+        case .macOS: system.screenLocked = true
+        case .automatic:
+            bluetooth.send(.tick(start.addingTimeInterval(62)))
+            try #require(system.lockNotification == .lost)
+        }
+        try #require(system.screenLocked)
+        store.handleSystemEvent(.screenLocked)
+        return (store, bluetooth, system)
     }
 
     private func returnAfterAutomaticLock(

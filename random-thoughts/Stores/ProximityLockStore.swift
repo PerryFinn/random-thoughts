@@ -561,7 +561,7 @@ final class ProximityLockStore {
         }
     }
 
-    func handleSystemEvent(_ event: ProximitySystemEvent) {
+    func handleSystemEvent(_ event: ProximitySystemEvent, at receivedAt: Date = Date()) {
         switch event {
         case .displaySleep:
             cancelPendingUnlock()
@@ -593,7 +593,6 @@ final class ProximityLockStore {
             unlockCycle.screenDidLock()
 
         case .screenUnlocked:
-            let receivedAt = Date()
             cancelPendingUnlock()
             if systemController.isScreenLocked {
                 guard unlockConfirmationTask == nil else { return }
@@ -627,7 +626,9 @@ final class ProximityLockStore {
         } else if ProximityAutomaticUnlockPolicy.isEnabled(configuration: configuration) {
             systemController.runEventScript(argument: "intruded", rssi: latestRSSI)
         }
-        if detector.state == .away || detector.state == .lost {
+        // Loss can already be in progress before the automatic lock timeout expires.
+        if detector.state != .waiting,
+           !isPresent || (method == .manual && !detector.hasFreshSignal(at: receivedAt)) {
             resetMonitoringState()
             systemController.removeLockNotification()
         }

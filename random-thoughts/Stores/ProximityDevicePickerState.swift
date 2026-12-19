@@ -26,8 +26,6 @@ enum ProximityDeviceSignal: Equatable, Sendable {
 }
 
 struct ProximityDevicePickerEntry: Codable, Identifiable, Equatable, Sendable {
-    static let signalFreshnessInterval: TimeInterval = 10
-
     var selection: ProximityDeviceSelection
     var displayName: String
     var rssi: Int?
@@ -45,8 +43,7 @@ struct ProximityDevicePickerEntry: Codable, Identifiable, Equatable, Sendable {
     func signal(at date: Date, bluetoothPoweredOn: Bool) -> ProximityDeviceSignal {
         guard bluetoothPoweredOn,
               let rssi,
-              let lastSeenAt,
-              date.timeIntervalSince(lastSeenAt) <= Self.signalFreshnessInterval else {
+              ProximityPresenceDetector.isSignalFresh(lastSeenAt, at: date) else {
             return .unavailable
         }
         if rssi >= -55 { return .good }

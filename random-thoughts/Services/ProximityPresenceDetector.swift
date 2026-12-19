@@ -1,6 +1,8 @@
 import Foundation
 
 struct ProximityPresenceDetector: Sendable {
+    private static let signalFreshnessInterval: TimeInterval = 10
+
     enum State: Sendable {
         case waiting, nearby, away, lost
     }
@@ -30,6 +32,15 @@ struct ProximityPresenceDetector: Sendable {
         // LE RSSI is measured in dBm. 127 means a reading is unavailable.
         guard error == nil, (-127...20).contains(value) else { return nil }
         return value
+    }
+
+    static func isSignalFresh(_ lastSeenAt: Date?, at date: Date) -> Bool {
+        guard let lastSeenAt else { return false }
+        return date.timeIntervalSince(lastSeenAt) <= signalFreshnessInterval
+    }
+
+    func hasFreshSignal(at date: Date) -> Bool {
+        Self.isSignalFresh(lastSignalAt, at: date)
     }
 
     mutating func receive(
