@@ -210,13 +210,15 @@ final class ProximityLockStore {
 
     func updateConfiguration(_ newValue: ProximityConfiguration) {
         let oldConfiguration = configuration
-        let oldDeviceID = configuration.selectedDeviceID
+        let deviceChanged = oldConfiguration.selectedDeviceID != newValue.selectedDeviceID
         var updated = Self.normalized(newValue)
-        if oldDeviceID != updated.selectedDeviceID {
+        if deviceChanged {
             updated.lockRSSI = ProximityConfiguration.default.lockRSSI
             updated.unlockRSSI = ProximityConfiguration.default.unlockRSSI
             updated.approachAction = oldConfiguration.approachAction.wakesDisplay ? .wake : .disabled
             resetMonitoringState()
+        } else if oldConfiguration.approachAction != updated.approachAction {
+            cancelPendingApproachActions()
         }
         configuration = updated
         saveConfiguration()
@@ -226,20 +228,16 @@ final class ProximityLockStore {
             bluetoothController?.apply(configuration: configuration)
         }
 
-        if oldDeviceID != configuration.selectedDeviceID {
+        if deviceChanged {
             if started, configuration.selectedDeviceID != nil { observeSystemEvents() }
             bluetoothController?.startMonitoring(deviceID: configuration.selectedDeviceID)
             if configuration.selectedDeviceID == nil {
                 releaseIdleBluetooth()
             }
         }
-        if oldConfiguration.approachAction != configuration.approachAction {
-            cancelPendingUnlock()
-            cancelPendingWake()
-        }
         if configuration.selectedDeviceID != nil,
            configuration.automaticLockEnabled,
-           (oldDeviceID == nil || !oldConfiguration.automaticLockEnabled) {
+           (oldConfiguration.selectedDeviceID == nil || !oldConfiguration.automaticLockEnabled) {
             systemController.requestNotificationAuthorization()
         }
         refreshSecurityState()
@@ -369,8 +367,7 @@ final class ProximityLockStore {
     }
 
     private func resetMonitoringState() {
-        cancelPendingUnlock()
-        cancelPendingWake()
+        cancelPendingApproachActions()
         detector = ProximityPresenceDetector()
         latestRSSI = nil
         signalIsActive = false
@@ -456,8 +453,10 @@ final class ProximityLockStore {
 
     private func handlePresence(_ reason: ProximityPresenceReason) {
         if reason == .close {
+            if configuration.automaticLockEnabled {
+                systemController.removeLockNotification()
+            }
             guard configuration.approachAction != .disabled else { return }
-            systemController.removeLockNotification()
 
             if displaySleeping,
                !systemSleeping,
@@ -469,8 +468,7 @@ final class ProximityLockStore {
             return
         }
 
-        cancelPendingUnlock()
-        cancelPendingWake()
+        cancelPendingApproachActions()
         if configuration.automaticLockEnabled, !systemController.isScreenLocked {
             pauseNowPlayingIfNeeded()
             performLock(reason: reason)
@@ -575,8 +573,7 @@ final class ProximityLockStore {
             tryUnlockScreen()
 
         case .systemSleep:
-            cancelPendingUnlock()
-            cancelPendingWake()
+            cancelPendingApproachActions()
             systemSleeping = true
 
         case .systemWake:
@@ -651,6 +648,11 @@ final class ProximityLockStore {
             systemSleeping: systemSleeping,
             displaySleeping: displaySleeping
         )
+    }
+
+    private func cancelPendingApproachActions() {
+        cancelPendingUnlock()
+        cancelPendingWake()
     }
 
     private func cancelPendingUnlock() {

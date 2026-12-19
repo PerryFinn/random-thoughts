@@ -52,15 +52,7 @@ struct ProximityMonitoringTests {
     func lockAndReturnActionsAreIndependent(automaticLock: Bool, unlock: Bool) async throws {
         let environment = try IsolatedTestEnvironment()
         defer { environment.close() }
-        let system = FakeProximitySystemController()
-        system.password = "test"
-        let bluetooth = FakeBluetoothController()
-        let store = ProximityLockStore(
-            defaults: environment.defaults, bluetoothController: bluetooth, systemController: system
-        )
-        store.start()
-        bluetooth.send(.state(.poweredOn))
-        store.handleSettings(.select(.init(id: UUID(), reportedName: "手机")))
+        let (store, bluetooth, system) = startMonitoringWithPassword(in: environment)
         var settings = store.configuration
         settings.automaticLockEnabled = automaticLock
         settings.approachAction = unlock ? .unlock : .disabled
@@ -78,9 +70,11 @@ struct ProximityMonitoringTests {
         bluetooth.sendReadings(Array(repeating: -95, count: 12), startingAt: start.addingTimeInterval(12))
         #expect(!store.isPresent)
         #expect(system.lockRequests - manualRequests == (automaticLock ? 1 : 0))
+        #expect(system.lockNotification == (automaticLock ? .away : nil))
         if automaticLock { store.handleSystemEvent(.screenLocked) }
         bluetooth.sendReadings([-50, -50], startingAt: start.addingTimeInterval(24))
         #expect(store.isPresent)
+        #expect(system.lockNotification == nil)
         await Task.yield()
         await waitUntil(timeout: unlock ? .seconds(3) : .seconds(1)) { !system.enteredPasswords.isEmpty }
         #expect(system.enteredPasswords == (unlock ? ["test"] : []))
@@ -90,15 +84,7 @@ struct ProximityMonitoringTests {
     @Test func switchingWhileUnlockIsPendingDoesNotTreatInitialPresenceAsAReturn() async throws {
         let environment = try IsolatedTestEnvironment()
         defer { environment.close() }
-        let system = FakeProximitySystemController()
-        system.password = "test"
-        let bluetooth = FakeBluetoothController()
-        let store = ProximityLockStore(
-            defaults: environment.defaults, bluetoothController: bluetooth, systemController: system
-        )
-        store.start()
-        bluetooth.send(.state(.poweredOn))
-        store.handleSettings(.select(.init(id: UUID(), reportedName: "手机")))
+        let (store, bluetooth, system) = startMonitoringWithPassword(in: environment)
         store.setConfigurationValue(\.approachAction, to: .unlock)
         let start = environment.clock.now
         bluetooth.sendReadings([-50, -50] + Array(repeating: -95, count: 12), startingAt: start)
@@ -119,17 +105,9 @@ struct ProximityMonitoringTests {
     @Test func switchingAndReselectingDevicesKeepsPreferencesButStartsFreshMonitoring() throws {
         let environment = try IsolatedTestEnvironment()
         defer { environment.close() }
-        let system = FakeProximitySystemController()
-        system.password = "test"
-        let bluetooth = FakeBluetoothController()
-        let store = ProximityLockStore(
-            defaults: environment.defaults, bluetoothController: bluetooth, systemController: system
-        )
         let first = ProximityDeviceSelection(id: UUID(), reportedName: "手机")
         let second = ProximityDeviceSelection(id: UUID(), reportedName: "手机")
-        store.start()
-        bluetooth.send(.state(.poweredOn))
-        store.handleSettings(.select(first))
+        let (store, bluetooth, system) = startMonitoringWithPassword(in: environment, device: first)
         store.handleSettings(.rename("常用手机"))
         var settings = store.configuration
         settings.lockRSSI = -75
@@ -245,5 +223,21 @@ struct ProximityMonitoringTests {
         #expect(settings.lockDelay == 5)
         #expect(settings.signalTimeout == 60)
         #expect(system.passwordPrompts == 0)
+    }
+
+    private func startMonitoringWithPassword(
+        in environment: IsolatedTestEnvironment,
+        device: ProximityDeviceSelection = .init(id: UUID(), reportedName: "手机")
+    ) -> (ProximityLockStore, FakeBluetoothController, FakeProximitySystemController) {
+        let system = FakeProximitySystemController()
+        system.password = "test"
+        let bluetooth = FakeBluetoothController()
+        let store = ProximityLockStore(
+            defaults: environment.defaults, bluetoothController: bluetooth, systemController: system
+        )
+        store.start()
+        bluetooth.send(.state(.poweredOn))
+        store.handleSettings(.select(device))
+        return (store, bluetooth, system)
     }
 }

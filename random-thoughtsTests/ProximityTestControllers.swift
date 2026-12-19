@@ -42,6 +42,7 @@ final class FakeProximitySystemController: ProximitySystemControlling {
     var launchAtLoginRequested = false
     var lockRequests = 0
     var notifiedReasons: [ProximityPresenceReason] = []
+    var lockNotification: ProximityPresenceReason?
     var scriptEvents: [String] = []
     var enteredPasswords: [String] = []
     var accessibilityPermissionRequests = 0
@@ -82,8 +83,11 @@ final class FakeProximitySystemController: ProximitySystemControlling {
 
     func openApplicationScriptsFolder() {}
     func requestNotificationAuthorization() {}
-    func notifyLocked(reason: ProximityPresenceReason) { notifiedReasons.append(reason) }
-    func removeLockNotification() {}
+    func notifyLocked(reason: ProximityPresenceReason) {
+        notifiedReasons.append(reason)
+        lockNotification = reason
+    }
+    func removeLockNotification() { lockNotification = nil }
     func notifyUpdateAvailable(version: String, releasesURL: URL) {}
     func setLaunchAtLogin(_ enabled: Bool) throws { launchAtLoginRequested = enabled }
     func presentBluetoothPowerWarning() { powerWarnings += 1 }
