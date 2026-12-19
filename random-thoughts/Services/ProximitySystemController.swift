@@ -191,8 +191,8 @@ final class ProximitySystemController: NSObject, ProximitySystemControlling {
         postKey(code: 52, isDown: false)
     }
 
-    func checkNowPlaying(completion: @escaping (Bool) -> Void) {
-        RTGetNowPlayingApplicationIsPlaying(.main) { completion($0) }
+    func checkNowPlaying(completion: @escaping (pid_t, Bool) -> Void) {
+        RTGetNowPlayingState(.main) { completion($0, $1) }
     }
 
     func pauseNowPlaying() -> Bool {

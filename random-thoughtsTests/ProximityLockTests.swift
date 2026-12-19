@@ -115,7 +115,7 @@ struct ProximityLockTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let system = FakeProximitySystemController()
-        system.wasPlaying = true
+        system.isPlaying = true
         let store = ProximityLockStore(defaults: defaults, bluetoothController: FakeBluetoothController(), systemController: system)
         store.setConfigurationValue(\.pauseNowPlaying, to: true)
         store.lockNow()
@@ -706,7 +706,7 @@ struct ProximityLockTests {
 
         let bluetooth = FakeBluetoothController()
         let system = FakeProximitySystemController()
-        system.wasPlaying = true
+        system.isPlaying = true
         system.password = "secret"
         let store = ProximityLockStore(
             defaults: defaults,

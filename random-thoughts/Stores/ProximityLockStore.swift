@@ -55,7 +55,7 @@ final class ProximityLockStore {
     @ObservationIgnored private var unlockConfirmationTask: Task<Void, Never>?
 
     private enum PlaybackState: Equatable {
-        case idle, checking(UUID), pausedByApp
+        case idle, checking(UUID), pausedByApp(pid_t)
     }
 
     private struct PendingLock {
@@ -650,21 +650,38 @@ final class ProximityLockStore {
     }
 
     private func pauseNowPlayingIfNeeded() {
+        playbackState = .idle
         guard configuration.pauseNowPlaying else { return }
-        let checkID = UUID()
-        playbackState = .checking(checkID)
-        systemController.checkNowPlaying { [weak self] isPlaying in
-            guard let self, self.playbackState == .checking(checkID) else { return }
-            let paused = isPlaying && self.configuration.pauseNowPlaying && self.systemController.pauseNowPlaying()
-            self.playbackState = paused ? .pausedByApp : .idle
+        withCurrentPlayer { store, playerPID, isPlaying in
+            guard isPlaying, store.configuration.pauseNowPlaying else { return }
+            if store.systemController.pauseNowPlaying() {
+                store.playbackState = .pausedByApp(playerPID)
+            }
         }
     }
 
     private func resumeNowPlayingIfNeeded() {
         guard pendingLock == nil else { return }
-        let paused = playbackState == .pausedByApp
-        playbackState = .idle
-        if paused { systemController.resumeNowPlaying() }
+        guard case .pausedByApp(let pausedPID) = playbackState else {
+            playbackState = .idle
+            return
+        }
+        withCurrentPlayer { store, playerPID, isPlaying in
+            guard playerPID == pausedPID, !isPlaying, !store.systemController.isScreenLocked else { return }
+            store.systemController.resumeNowPlaying()
+        }
+    }
+
+    private func withCurrentPlayer(_ action: @escaping (ProximityLockStore, pid_t, Bool) -> Void) {
+        // A reply for an earlier lock must not control the next one.
+        let checkID = UUID()
+        playbackState = .checking(checkID)
+        systemController.checkNowPlaying { [weak self] playerPID, isPlaying in
+            guard let self, self.playbackState == .checking(checkID) else { return }
+            self.playbackState = .idle
+            guard playerPID > 0 else { return }
+            action(self, playerPID, isPlaying)
+        }
     }
 
     func handleSystemEvent(_ event: ProximitySystemEvent, at receivedAt: Date = Date()) {

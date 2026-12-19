@@ -2,6 +2,7 @@
 #define RandomThoughtsSystemBridge_h
 
 #include <stdbool.h>
+#include <sys/types.h>
 #include <dispatch/dispatch.h>
 
 typedef enum {
@@ -9,11 +10,11 @@ typedef enum {
     RTMediaCommandPause = 1,
 } RTMediaCommand;
 
-typedef void (^RTNowPlayingStateHandler)(bool isPlaying);
+typedef void (^RTNowPlayingStateHandler)(pid_t playerPID, bool isPlaying);
 
 void RTWakeDisplay(void);
 int RTLockScreenImmediate(void);
-void RTGetNowPlayingApplicationIsPlaying(
+void RTGetNowPlayingState(
     dispatch_queue_t queue,
     RTNowPlayingStateHandler handler
 );

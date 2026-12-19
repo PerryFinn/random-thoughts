@@ -12,6 +12,10 @@ typedef enum {
 
 typedef void (^MRNowPlayingStateHandler)(Boolean isPlaying);
 
+extern void MRMediaRemoteGetNowPlayingApplicationPID(
+    dispatch_queue_t queue,
+    void (^handler)(pid_t)
+);
 extern void MRMediaRemoteGetNowPlayingApplicationIsPlaying(
     dispatch_queue_t queue,
     MRNowPlayingStateHandler handler
@@ -33,13 +37,15 @@ int RTLockScreenImmediate(void)
     return SACLockScreenImmediate();
 }
 
-void RTGetNowPlayingApplicationIsPlaying(
+void RTGetNowPlayingState(
     dispatch_queue_t queue,
     RTNowPlayingStateHandler handler
 )
 {
-    MRMediaRemoteGetNowPlayingApplicationIsPlaying(queue, ^(Boolean isPlaying) {
-        handler(isPlaying);
+    MRMediaRemoteGetNowPlayingApplicationPID(queue, ^(pid_t playerPID) {
+        MRMediaRemoteGetNowPlayingApplicationIsPlaying(queue, ^(Boolean isPlaying) {
+            handler(playerPID, isPlaying);
+        });
     });
 }
 
