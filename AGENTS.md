@@ -10,6 +10,14 @@
 
 ## Agent skills
 
-- 探索代码或核对业务术语时，按[领域文档指南](docs/agents/domain.md)读取[术语表](GLOSSARY.md)和相关架构决策。
-- 处理 GitHub Issue 或 spec 时，按[Issue tracker](docs/agents/issue-tracker.md)使用 `gh`。
-- 进行 Issue 分类或更新标签时，查阅[Triage 标签](docs/agents/triage-labels.md)。
+### Issue tracker
+
+Issue 和 spec 存放在 GitHub Issues。按[操作指南](docs/agents/issue-tracker.md)使用 `gh`。
+
+### Triage labels
+
+分类 Issue 或更新标签时，按[标签映射](docs/agents/triage-labels.md)使用 5 个默认 triage 标签。
+
+### Domain docs
+
+本仓库采用单上下文。探索代码或核对业务术语时，按[领域文档指南](docs/agents/domain.md)读取[术语表](GLOSSARY.md)和相关架构决策。
