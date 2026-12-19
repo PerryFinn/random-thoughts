@@ -13,9 +13,9 @@ extension ProximityLockStore {
 
     func handleSettings(_ action: ProximitySettingsAction) {
         switch action {
-        case .configure(var value):
-            // Only the device picker can change the monitored device.
-            value.selectedDeviceID = configuration.selectedDeviceID
+        case .configure(let value):
+            // A settings snapshot for the previous device must not restore its unlock settings.
+            guard value.selectedDeviceID == configuration.selectedDeviceID else { return }
             updateConfiguration(value)
         case .select(let selection): selectDevice(selection)
         case .rename(let name): renameSelectedDevice(to: name)

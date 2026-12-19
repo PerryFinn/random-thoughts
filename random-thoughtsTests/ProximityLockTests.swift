@@ -4,11 +4,12 @@ import Testing
 
 struct ProximityLockTests {
     @Test func delaysAwayTransitionUntilConfiguredInterval() {
-        var detector = ProximityPresenceDetector()
+        var detector = ProximityPresenceDetector(sampleLimit: 1)
         var configuration = ProximityConfiguration.default
         configuration.lockDelay = 5
         let start = Date(timeIntervalSince1970: 1_000)
-        detector.reset(at: start)
+        _ = detector.receive(rssi: -50, at: start.addingTimeInterval(-4), configuration: configuration)
+        _ = detector.receive(rssi: -50, at: start.addingTimeInterval(-2), configuration: configuration)
 
         let sample = detector.receive(
             rssi: -90,
@@ -26,11 +27,12 @@ struct ProximityLockTests {
     }
 
     @Test func strongerSignalCancelsPendingAwayTransition() {
-        var detector = ProximityPresenceDetector()
+        var detector = ProximityPresenceDetector(sampleLimit: 1)
         var configuration = ProximityConfiguration.default
         configuration.lockDelay = 5
         let start = Date(timeIntervalSince1970: 2_000)
-        detector.reset(at: start)
+        _ = detector.receive(rssi: -50, at: start.addingTimeInterval(-4), configuration: configuration)
+        _ = detector.receive(rssi: -50, at: start.addingTimeInterval(-2), configuration: configuration)
 
         _ = detector.receive(rssi: -90, at: start, configuration: configuration)
         _ = detector.receive(
@@ -53,7 +55,8 @@ struct ProximityLockTests {
         var configuration = ProximityConfiguration.default
         configuration.signalTimeout = 30
         let start = Date(timeIntervalSince1970: 3_000)
-        detector.reset(at: start)
+        _ = detector.receive(rssi: -50, at: start.addingTimeInterval(-2), configuration: configuration)
+        _ = detector.receive(rssi: -50, at: start, configuration: configuration)
 
         let firstTick = detector.tick(
             at: start.addingTimeInterval(30),
@@ -386,6 +389,7 @@ struct ProximityLockTests {
     @Test func automaticUnlockRequiresSelectedDevice() {
         var configuration = ProximityConfiguration.default
         configuration.selectedDeviceID = UUID()
+        configuration.approachAction = .unlock
 
         #expect(
             ProximityAutomaticUnlockPolicy.shouldAttempt(
@@ -428,7 +432,9 @@ struct ProximityLockTests {
         store.selectDevice(
             ProximityDeviceSelection(id: id, reportedName: "我的手机")
         )
-        bluetooth.send(.signal(rssi: -48, active: true))
+        bluetooth.send(.state(.poweredOn))
+        bluetooth.sendReadings([-48, -48], startingAt: Date())
+        #expect(store.isPresent)
 
         store.stopMonitoring()
 
@@ -635,8 +641,7 @@ struct ProximityLockTests {
         store.start()
 
         bluetooth.send(.state(.poweredOn))
-        bluetooth.send(.signal(rssi: -86, active: true))
-        bluetooth.send(.presence(isPresent: false, reason: .away))
+        bluetooth.sendReadings([-50, -50] + Array(repeating: -86, count: 12), startingAt: Date())
 
         #expect(system.lockRequests == 1)
         #expect(system.notifiedReasons == [.away])
@@ -658,7 +663,8 @@ struct ProximityLockTests {
         )
         store.start()
 
-        bluetooth.send(.presence(isPresent: false, reason: .lost))
+        bluetooth.send(.state(.poweredOn))
+        bluetooth.send(.tick(Date().addingTimeInterval(61)))
 
         #expect(system.lockRequests == 0)
         #expect(system.notifiedReasons.isEmpty)
@@ -683,8 +689,10 @@ struct ProximityLockTests {
         store.updateConfiguration(configuration)
         store.start()
 
+        bluetooth.send(.state(.poweredOn))
+        bluetooth.sendReadings([-50, -50], startingAt: Date())
         bluetooth.send(.state(.poweredOff))
-        bluetooth.send(.presence(isPresent: false, reason: .lost))
+        bluetooth.send(.tick(Date().addingTimeInterval(65)))
 
         #expect(system.lockRequests == 0)
         #expect(system.notifiedReasons.isEmpty)
@@ -709,33 +717,35 @@ struct ProximityLockTests {
         configuration.selectedDeviceID = UUID()
         configuration.pauseNowPlaying = true
         store.updateConfiguration(configuration)
+        store.setConfigurationValue(\.approachAction, to: .unlock)
         store.start()
 
         bluetooth.send(.state(.poweredOn))
-        bluetooth.send(.presence(isPresent: false, reason: .lost))
+        let start = Date()
+        bluetooth.sendReadings([-50, -50] + Array(repeating: -90, count: 12), startingAt: start)
         store.handleSystemEvent(.screenLocked)
-        bluetooth.send(.presence(isPresent: true, reason: .close))
+        bluetooth.sendReadings([-50, -50], startingAt: start.addingTimeInterval(15))
         await waitUntil(timeout: .seconds(2)) {
             !system.enteredPasswords.isEmpty
         }
 
         #expect(system.enteredPasswords == ["secret"])
-        #expect(system.scriptEvents == ["lost:none"])
+        #expect(system.scriptEvents == ["away:-90"])
         store.handleSystemEvent(.screenUnlocked)
-        #expect(system.scriptEvents == ["lost:none"])
+        #expect(system.scriptEvents == ["away:-90"])
         #expect(system.resumeCount == 0)
         system.screenLocked = false
         store.handleSystemEvent(.screenUnlocked)
         store.handleSystemEvent(.screenUnlocked)
         await waitUntil(timeout: .seconds(2)) { system.resumeCount == 1 }
-        #expect(system.scriptEvents == ["lost:none", "unlocked:none"])
+        #expect(system.scriptEvents == ["away:-90", "unlocked:-50"])
         #expect(system.resumeCount == 1)
         store.handleSystemEvent(.screenLocked)
         store.handleSystemEvent(.screenUnlocked)
-        #expect(system.scriptEvents.last == "intruded:none")
+        #expect(system.scriptEvents.last == "intruded:-50")
     }
 
-    @Test @MainActor func promptsOnlyForAMonitoredDeviceThatNeedsTheCapability() throws {
+    @Test @MainActor func warnsOnceWhenBluetoothPowersOffWithoutPromptingForAPassword() throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -745,7 +755,6 @@ struct ProximityLockTests {
         store.start()
         bluetooth.send(.state(.poweredOff))
         #expect(system.powerWarnings == 0)
-        store.setConfigurationValue(\.wakeWithoutUnlocking, to: true)
         let device = ProximityDeviceSelection(id: UUID(), reportedName: "测试设备")
         store.selectDevice(device)
         let reopened = ProximityLockStore(defaults: defaults, bluetoothController: FakeBluetoothController(), systemController: system)
@@ -755,9 +764,7 @@ struct ProximityLockTests {
         bluetooth.send(.state(.poweredOff))
         bluetooth.send(.state(.poweredOff))
         #expect(system.powerWarnings == 1)
-        store.setConfigurationValue(\.wakeWithoutUnlocking, to: false)
-        store.selectDevice(device)
-        #expect(system.passwordPrompts == 1)
+        #expect(system.passwordPrompts == 0)
     }
 
     @Test @MainActor func awayEventCancelsPendingPasswordEntry() async throws {
@@ -781,8 +788,10 @@ struct ProximityLockTests {
         store.start()
 
         bluetooth.send(.state(.poweredOn))
-        bluetooth.send(.presence(isPresent: true, reason: .close))
-        bluetooth.send(.presence(isPresent: false, reason: .away))
+        store.setConfigurationValue(\.approachAction, to: .unlock)
+        let start = Date()
+        bluetooth.sendReadings([-50, -50] + Array(repeating: -95, count: 12), startingAt: start)
+        bluetooth.sendReadings([-50, -50] + Array(repeating: -95, count: 12), startingAt: start.addingTimeInterval(15))
         try? await Task.sleep(for: .milliseconds(650))
 
         #expect(system.enteredPasswords.isEmpty)
@@ -797,97 +806,4 @@ private func pickerEntry(id: UUID, name: String) -> ProximityDevicePickerEntry {
         rssi: nil,
         lastSeenAt: nil
     )
-}
-
-@MainActor
-private func waitUntil(
-    timeout: Duration,
-    condition: () -> Bool
-) async {
-    let clock = ContinuousClock()
-    let deadline = clock.now.advanced(by: timeout)
-    while !condition(), clock.now < deadline {
-        try? await Task.sleep(for: .milliseconds(25))
-    }
-}
-
-@MainActor
-private final class FakeBluetoothController: ProximityBluetoothControlling {
-    var eventHandler: ((ProximityBluetoothEvent) -> Void)?
-    var configuration = ProximityConfiguration.default
-    var monitoredDeviceID: UUID?
-    var monitoringRequests: [UUID?] = []
-    var restartScanningRequests = 0
-
-    func apply(configuration: ProximityConfiguration) {
-        self.configuration = configuration
-    }
-
-    func startMonitoring(deviceID: UUID?) {
-        monitoredDeviceID = deviceID
-        monitoringRequests.append(deviceID)
-    }
-
-    func startScanning() {}
-    func restartScanning() { restartScanningRequests += 1 }
-    func stopScanning() {}
-
-    func send(_ event: ProximityBluetoothEvent) {
-        eventHandler?(event)
-    }
-}
-
-@MainActor
-private final class FakeProximitySystemController: ProximitySystemControlling {
-    var screenLocked = false
-    var password: String?
-    var accessibilityTrusted = true
-    var launchAtLoginRequested = false
-    var lockRequests = 0
-    var notifiedReasons: [ProximityPresenceReason] = []
-    var scriptEvents: [String] = []
-    var enteredPasswords: [String] = []
-    var accessibilityPermissionRequests = 0
-    var wasPlaying = false
-    var resumeCount = 0
-    var powerWarnings = 0
-    var passwordPrompts = 0
-
-    var isScreenLocked: Bool { screenLocked }
-    var isAccessibilityTrusted: Bool { accessibilityTrusted }
-    var containsPassword: Bool { password != nil }
-    var isLaunchAtLoginRequested: Bool { launchAtLoginRequested }
-    var applicationScriptURL: URL? { URL(fileURLWithPath: "/tmp/event") }
-
-    func requestAccessibilityPermission() { accessibilityPermissionRequests += 1 }
-    func promptForPassword() -> String? {
-        passwordPrompts += 1
-        return password
-    }
-    func storePassword(_ password: String) throws { self.password = password }
-    func fetchPassword() throws -> String? { password }
-    func deletePassword() throws { password = nil }
-
-    func lockScreen(useScreensaver: Bool, turnOffDisplay: Bool) throws {
-        lockRequests += 1
-        screenLocked = true
-    }
-
-    func wakeDisplay() {}
-    func sendEscapeKey() {}
-    func enterPassword(_ password: String) { enteredPasswords.append(password) }
-    func pauseNowPlaying(completion: @escaping (Bool) -> Void) { completion(wasPlaying) }
-    func resumeNowPlaying() { resumeCount += 1 }
-
-    func runEventScript(argument: String, rssi: Int?) {
-        scriptEvents.append("\(argument):\(rssi.map(String.init) ?? "none")")
-    }
-
-    func openApplicationScriptsFolder() {}
-    func requestNotificationAuthorization() {}
-    func notifyLocked(reason: ProximityPresenceReason) { notifiedReasons.append(reason) }
-    func removeLockNotification() {}
-    func notifyUpdateAvailable(version: String, releasesURL: URL) {}
-    func setLaunchAtLogin(_ enabled: Bool) throws { launchAtLoginRequested = enabled }
-    func presentBluetoothPowerWarning() { powerWarnings += 1 }
 }

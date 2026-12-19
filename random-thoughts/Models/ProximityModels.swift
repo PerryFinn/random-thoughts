@@ -22,31 +22,38 @@ enum ProximityPresenceReason: String, Equatable, Sendable {
     case lost
 }
 
+enum ProximityApproachAction: String, Codable, Sendable {
+    case disabled, wake, unlock, wakeAndUnlock
+
+    var wakesDisplay: Bool { self == .wake || self == .wakeAndUnlock }
+    var unlocks: Bool { self == .unlock || self == .wakeAndUnlock }
+}
+
 struct ProximityConfiguration: Codable, Equatable, Sendable {
     var selectedDeviceID: UUID?
-    var lockRSSI: Int?
-    var unlockRSSI: Int?
+    var automaticLockEnabled: Bool
+    var approachAction: ProximityApproachAction
+    var lockRSSI: Int
+    var unlockRSSI: Int
     var lockDelay: TimeInterval
     var signalTimeout: TimeInterval
     var minimumScanRSSI: Int
     var passiveMode: Bool
-    var wakeOnProximity: Bool
-    var wakeWithoutUnlocking: Bool
     var pauseNowPlaying: Bool
     var useScreensaverToLock: Bool
     var turnOffDisplayOnLock: Bool
 
     static let `default` = ProximityConfiguration(
         selectedDeviceID: nil,
+        automaticLockEnabled: true,
+        approachAction: .disabled,
         lockRSSI: -80,
         unlockRSSI: -60,
         lockDelay: 5,
         signalTimeout: 60,
         minimumScanRSSI: -70,
         passiveMode: false,
-        wakeOnProximity: false,
-        wakeWithoutUnlocking: false,
-        pauseNowPlaying: false,
+        pauseNowPlaying: true,
         useScreensaverToLock: false,
         turnOffDisplayOnLock: false
     )
@@ -55,6 +62,6 @@ struct ProximityConfiguration: Codable, Equatable, Sendable {
 enum ProximityBluetoothEvent: Sendable {
     case state(ProximityBluetoothState)
     case devices([ProximityDevice])
-    case signal(rssi: Int?, active: Bool)
-    case presence(isPresent: Bool, reason: ProximityPresenceReason)
+    case signal(deviceID: UUID, rssi: Int, active: Bool, at: Date)
+    case tick(Date)
 }

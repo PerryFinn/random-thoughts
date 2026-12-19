@@ -85,19 +85,17 @@ struct ProximitySettingsView: View {
 
     private var thresholdSection: some View {
         Section {
-            Picker("解锁 RSSI", selection: optionalRSSIBinding(\.unlockRSSI)) {
-                Text("禁用").tag(Int?.none)
+            Picker("靠近阈值", selection: valueBinding(\.unlockRSSI)) {
                 ForEach(store.availableUnlockRSSIValues, id: \.self) { value in
-                    Text("\(value) dBm").tag(Optional(value))
+                    Text("\(value) dBm").tag(value)
                 }
             }
             .pointerStyle(.link)
 
-            Picker("锁定 RSSI", selection: optionalRSSIBinding(\.lockRSSI)) {
+            Picker("锁定阈值", selection: valueBinding(\.lockRSSI)) {
                 ForEach(store.availableLockRSSIValues, id: \.self) { value in
-                    Text("\(value) dBm").tag(Optional(value))
+                    Text("\(value) dBm").tag(value)
                 }
-                Text("禁用").tag(Int?.none)
             }
             .pointerStyle(.link)
 
@@ -128,16 +126,22 @@ struct ProximitySettingsView: View {
         } header: {
             Text("距离与超时")
         } footer: {
-            Text("解锁阈值必须大于或等于锁定阈值。RSSI 越接近 0，设备需要离 Mac 越近。")
+            Text("靠近阈值至少比锁定阈值高 5 dB。RSSI 越接近 0，设备需要离 Mac 越近。")
         }
     }
 
     private var behaviorSection: some View {
         Section {
-            Toggle("靠近时唤醒显示器", isOn: valueBinding(\.wakeOnProximity))
+            Toggle("自动锁定", isOn: valueBinding(\.automaticLockEnabled))
                 .pointerStyle(.link)
-            Toggle("唤醒但不自动输入密码", isOn: valueBinding(\.wakeWithoutUnlocking))
-                .pointerStyle(.link)
+            Picker("靠近时", selection: valueBinding(\.approachAction)) {
+                Text("禁用").tag(ProximityApproachAction.disabled)
+                Text("仅唤醒显示器").tag(ProximityApproachAction.wake)
+                Text("仅在显示器已亮时自动解锁").tag(ProximityApproachAction.unlock)
+                Text("唤醒显示器并自动解锁").tag(ProximityApproachAction.wakeAndUnlock)
+            }
+            .disabled(store.configuration.selectedDeviceID == nil)
+            .pointerStyle(store.configuration.selectedDeviceID == nil ? .default : .link)
             Toggle("锁定期间暂停“正在播放”", isOn: valueBinding(\.pauseNowPlaying))
                 .pointerStyle(.link)
             Toggle("使用屏幕保护程序锁定", isOn: valueBinding(\.useScreensaverToLock))
@@ -273,12 +277,6 @@ struct ProximitySettingsView: View {
                 send(.configure(configuration))
             }
         )
-    }
-
-    private func optionalRSSIBinding(
-        _ keyPath: WritableKeyPath<ProximityConfiguration, Int?>
-    ) -> Binding<Int?> {
-        valueBinding(keyPath)
     }
 
     private func durationLabel(_ duration: TimeInterval) -> String {

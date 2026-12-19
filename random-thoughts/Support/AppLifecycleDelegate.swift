@@ -19,7 +19,7 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate {
         let resetStore = CodexResetStore(
             fetchStatus: { try await CodexResetService(session: .shared).fetch() }, defaults: .standard
         )
-        let proximityStore = ProximityLockStore()
+        let proximityStore = ProximityLockStore(systemController: ProximitySystemController())
         self.store = store
         self.resetStore = resetStore
         self.proximityStore = proximityStore

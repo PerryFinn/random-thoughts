@@ -12,9 +12,11 @@ let package = Package(
             name: "random_thoughts",
             path: "random-thoughts",
             exclude: [
-                "App", "Assets.xcassets", "Previews",
+                "App/MenuBarStatusItem.swift", "App/RandomThoughtsApp.swift",
+                "App/SettingsApplicationDelegate.swift", "App/SettingsProcessController.swift",
+                "Assets.xcassets", "Previews",
                 "Services/ProximityBluetoothController.swift",
-                "Services/ProximitySystemController.swift", "Stores/ProximityLockStore.swift",
+                "Services/ProximitySystemController.swift",
                 "Support/AppleDeviceNames.swift",
                 "Support/AppLifecycleDelegate.swift", "Support/ProximityDeviceNameResolver.swift",
                 "Support/ProximityDevicePickerFocusBridge.swift",
@@ -23,18 +25,21 @@ let package = Package(
                 "Views/ProximityDevicePickerSheet.swift", "Views/ProximitySettingsView.swift"
             ],
             sources: [
+                "App/ProximitySettingsBridge.swift",
                 "Models/CodexResetStatus.swift",
                 "Models/IntelligencePoint.swift",
                 "Models/ProximityModels.swift",
                 "Models/SettingsMessages.swift",
                 "Services/CodexResetService.swift",
                 "Services/IntelligenceService.swift",
+                "Services/ProximityControllers.swift",
                 "Services/ProximityMetadataScan.swift",
                 "Services/ProximityPasswordItem.swift",
                 "Services/ProximityPresenceDetector.swift",
                 "Stores/CodexResetStore.swift",
                 "Stores/IntelligenceStore.swift",
                 "Stores/ProximityDevicePickerState.swift",
+                "Stores/ProximityLockStore.swift",
                 "Support/AppMenuCommands.swift",
                 "Support/AppTelemetry.swift",
                 "Support/AppWindowCoordinator.swift",
@@ -58,7 +63,14 @@ let package = Package(
         .testTarget(
             name: "IsolatedTests",
             dependencies: ["random_thoughts"],
-            path: "IsolatedTests"
+            path: ".",
+            exclude: [
+                "Config", "docs", "random-thoughts", "random-thoughts.xcodeproj", "random-thoughtsUITests",
+                "random-thoughtsTests/ProximityDevicePickerFocusTests.swift",
+                "random-thoughtsTests/ProximityLockTests.swift", "random-thoughtsTests/RandomThoughtsTests.swift",
+                "script", "AGENTS.md", "GLOSSARY.md", "THIRD_PARTY_NOTICES.md", "skills-lock.json"
+            ],
+            sources: ["IsolatedTests", "random-thoughtsTests/ProximityTestControllers.swift"]
         )
     ]
 )

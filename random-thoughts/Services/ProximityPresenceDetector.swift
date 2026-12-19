@@ -1,6 +1,10 @@
 import Foundation
 
 struct ProximityPresenceDetector: Sendable {
+    enum State: Sendable {
+        case waiting, nearby, away, lost
+    }
+
     struct SampleResult: Equatable, Sendable {
         var estimatedRSSI: Int
         var transition: ProximityPresenceReason?
@@ -11,11 +15,11 @@ struct ProximityPresenceDetector: Sendable {
         var transition: ProximityPresenceReason?
     }
 
-    private(set) var isPresent = true
+    private(set) var state = State.waiting
+    var isPresent: Bool { state == .nearby }
     private var recentRSSIs: [Int] = []
     private var belowLockThresholdSince: Date?
     private var lastSignalAt: Date?
-    private var reportedSignalLoss = false
     private let sampleLimit: Int
 
     init(sampleLimit: Int = 5) {
@@ -28,29 +32,28 @@ struct ProximityPresenceDetector: Sendable {
         return value
     }
 
-    mutating func reset(at date: Date, present: Bool = true) {
-        isPresent = present
-        recentRSSIs.removeAll(keepingCapacity: true)
-        belowLockThresholdSince = nil
-        lastSignalAt = date
-        reportedSignalLoss = false
-    }
-
     mutating func receive(
         rssi: Int,
         at date: Date,
         configuration: ProximityConfiguration
     ) -> SampleResult {
-        lastSignalAt = date
-        reportedSignalLoss = false
-
-        var transition: ProximityPresenceReason?
         let closeThreshold = configuration.unlockRSSI
-            ?? configuration.lockRSSI
-            ?? -100
+        if state == .waiting {
+            // Initial confirmation establishes presence without triggering a return action.
+            if rssi >= closeThreshold,
+               let previous = recentRSSIs.last, previous >= closeThreshold,
+               let lastSignalAt, date.timeIntervalSince(lastSignalAt) < configuration.signalTimeout {
+                state = .nearby
+            }
+            recentRSSIs = [rssi]
+            lastSignalAt = date
+            return SampleResult(estimatedRSSI: rssi, transition: nil)
+        }
 
+        lastSignalAt = date
+        var transition: ProximityPresenceReason?
         if !isPresent, rssi >= closeThreshold {
-            isPresent = true
+            state = .nearby
             transition = .close
             recentRSSIs.removeAll(keepingCapacity: true)
             belowLockThresholdSince = nil
@@ -62,11 +65,7 @@ struct ProximityPresenceDetector: Sendable {
         recentRSSIs.append(rssi)
         let estimatedRSSI = recentRSSIs.reduce(0, +) / recentRSSIs.count
 
-        let lockThreshold = configuration.lockRSSI
-            ?? configuration.unlockRSSI
-            ?? -100
-
-        if estimatedRSSI >= lockThreshold {
+        if estimatedRSSI >= configuration.lockRSSI {
             belowLockThresholdSince = nil
         } else if isPresent, belowLockThresholdSince == nil {
             belowLockThresholdSince = date
@@ -75,7 +74,7 @@ struct ProximityPresenceDetector: Sendable {
         if isPresent,
            let belowLockThresholdSince,
            date.timeIntervalSince(belowLockThresholdSince) >= configuration.lockDelay {
-            isPresent = false
+            state = .away
             self.belowLockThresholdSince = nil
             transition = .away
         }
@@ -90,7 +89,7 @@ struct ProximityPresenceDetector: Sendable {
         if isPresent,
            let belowLockThresholdSince,
            date.timeIntervalSince(belowLockThresholdSince) >= configuration.lockDelay {
-            isPresent = false
+            state = .away
             self.belowLockThresholdSince = nil
             return TickResult(signalWasLost: false, transition: .away)
         }
@@ -100,17 +99,15 @@ struct ProximityPresenceDetector: Sendable {
             return TickResult(signalWasLost: false, transition: nil)
         }
 
-        let shouldReportSignalLoss = !reportedSignalLoss
-        reportedSignalLoss = true
-
+        self.lastSignalAt = nil
+        recentRSSIs.removeAll(keepingCapacity: true)
         guard isPresent else {
-            return TickResult(signalWasLost: shouldReportSignalLoss, transition: nil)
+            return TickResult(signalWasLost: true, transition: nil)
         }
 
-        isPresent = false
+        state = .lost
         belowLockThresholdSince = nil
-        recentRSSIs.removeAll(keepingCapacity: true)
-        return TickResult(signalWasLost: shouldReportSignalLoss, transition: .lost)
+        return TickResult(signalWasLost: true, transition: .lost)
     }
 }
 
@@ -128,11 +125,7 @@ enum ProximityBluetoothScanPolicy {
 enum ProximityAutomaticUnlockPolicy {
     static func isEnabled(configuration: ProximityConfiguration) -> Bool {
         configuration.selectedDeviceID != nil
-            && configuration.unlockRSSI != nil
-    }
-
-    static func shouldPromptForPassword(configuration: ProximityConfiguration, hasPassword: Bool) -> Bool {
-        isEnabled(configuration: configuration) && !configuration.wakeWithoutUnlocking && !hasPassword
+            && configuration.approachAction.unlocks
     }
 
     static func shouldAttempt(

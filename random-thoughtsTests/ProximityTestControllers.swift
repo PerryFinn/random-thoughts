@@ -1,0 +1,102 @@
+import Foundation
+@testable import random_thoughts
+
+@MainActor
+final class FakeBluetoothController: ProximityBluetoothControlling {
+    var eventHandler: ((ProximityBluetoothEvent) -> Void)?
+    var configuration = ProximityConfiguration.default
+    var monitoredDeviceID: UUID?
+    var monitoringRequests: [UUID?] = []
+    var restartScanningRequests = 0
+
+    func apply(configuration: ProximityConfiguration) {
+        self.configuration = configuration
+    }
+
+    func startMonitoring(deviceID: UUID?) {
+        monitoredDeviceID = deviceID
+        monitoringRequests.append(deviceID)
+    }
+
+    func startScanning() {}
+    func restartScanning() { restartScanningRequests += 1 }
+    func stopScanning() {}
+
+    func send(_ event: ProximityBluetoothEvent) {
+        eventHandler?(event)
+    }
+
+    func sendReadings(_ readings: [Int], startingAt start: Date) {
+        guard let id = monitoredDeviceID else { return }
+        for (index, rssi) in readings.enumerated() {
+            send(.signal(deviceID: id, rssi: rssi, active: true, at: start.addingTimeInterval(Double(index))))
+        }
+    }
+}
+
+@MainActor
+final class FakeProximitySystemController: ProximitySystemControlling {
+    var screenLocked = false
+    var password: String?
+    var accessibilityTrusted = true
+    var launchAtLoginRequested = false
+    var lockRequests = 0
+    var notifiedReasons: [ProximityPresenceReason] = []
+    var scriptEvents: [String] = []
+    var enteredPasswords: [String] = []
+    var accessibilityPermissionRequests = 0
+    var wasPlaying = false
+    var resumeCount = 0
+    var powerWarnings = 0
+    var passwordPrompts = 0
+
+    var isScreenLocked: Bool { screenLocked }
+    var isAccessibilityTrusted: Bool { accessibilityTrusted }
+    var containsPassword: Bool { password != nil }
+    var isLaunchAtLoginRequested: Bool { launchAtLoginRequested }
+    var applicationScriptURL: URL? { URL(fileURLWithPath: "/tmp/event") }
+
+    func requestAccessibilityPermission() { accessibilityPermissionRequests += 1 }
+    func promptForPassword() -> String? {
+        passwordPrompts += 1
+        return password
+    }
+    func storePassword(_ password: String) throws { self.password = password }
+    func fetchPassword() throws -> String? { password }
+    func deletePassword() throws { password = nil }
+
+    func lockScreen(useScreensaver: Bool, turnOffDisplay: Bool) throws {
+        lockRequests += 1
+        screenLocked = true
+    }
+
+    func wakeDisplay() {}
+    func sendEscapeKey() {}
+    func enterPassword(_ password: String) { enteredPasswords.append(password) }
+    func pauseNowPlaying(completion: @escaping (Bool) -> Void) { completion(wasPlaying) }
+    func resumeNowPlaying() { resumeCount += 1 }
+
+    func runEventScript(argument: String, rssi: Int?) {
+        scriptEvents.append("\(argument):\(rssi.map(String.init) ?? "none")")
+    }
+
+    func openApplicationScriptsFolder() {}
+    func requestNotificationAuthorization() {}
+    func notifyLocked(reason: ProximityPresenceReason) { notifiedReasons.append(reason) }
+    func removeLockNotification() {}
+    func notifyUpdateAvailable(version: String, releasesURL: URL) {}
+    func setLaunchAtLogin(_ enabled: Bool) throws { launchAtLoginRequested = enabled }
+    func presentBluetoothPowerWarning() { powerWarnings += 1 }
+}
+
+@MainActor
+func waitUntil(
+    timeout: Duration,
+    condition: () -> Bool
+) async {
+    let clock = ContinuousClock()
+    let deadline = clock.now.advanced(by: timeout)
+    while !condition(), clock.now < deadline {
+        try? await Task.sleep(for: .milliseconds(25))
+    }
+}

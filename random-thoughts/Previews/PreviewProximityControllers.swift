@@ -14,10 +14,10 @@ final class PreviewBluetoothController: ProximityBluetoothControlling {
 
     func apply(configuration: ProximityConfiguration) {}
     func startMonitoring(deviceID: UUID?) {
-        let rssi = devices.first { $0.id == deviceID }?.rssi
-        Task { @MainActor in
-            eventHandler?(.signal(rssi: rssi, active: rssi != nil))
-        }
+        guard let device = devices.first(where: { $0.id == deviceID }) else { return }
+        let now = Date()
+        eventHandler?(.signal(deviceID: device.id, rssi: device.rssi, active: true, at: now.addingTimeInterval(-2)))
+        eventHandler?(.signal(deviceID: device.id, rssi: device.rssi, active: true, at: now))
     }
     func startScanning() { eventHandler?(.devices(devices)) }
     func restartScanning() { startScanning() }

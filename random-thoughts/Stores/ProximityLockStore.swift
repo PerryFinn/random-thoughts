@@ -8,7 +8,8 @@ import OSLog
 final class ProximityLockStore {
     static let minimumRSSI = -100
     static let maximumRSSI = -30
-    static let rssiValues = Array(stride(from: maximumRSSI, through: minimumRSSI, by: -5))
+    private static let rssiStep = 5
+    static let rssiValues = Array(stride(from: maximumRSSI, through: minimumRSSI, by: -rssiStep))
     static let minimumScanRSSIRange = -127...0
     static let lockDelayValues: [TimeInterval] = [2, 5, 15, 30, 60, 120, 300]
     static let signalTimeoutValues: [TimeInterval] = [30, 60, 120, 300, 600]
@@ -18,7 +19,8 @@ final class ProximityLockStore {
     private(set) var bluetoothState: ProximityBluetoothState = .unknown
     private(set) var latestRSSI: Int?
     private(set) var signalIsActive = false
-    private(set) var isPresent = true
+    private var detector = ProximityPresenceDetector()
+    var isPresent: Bool { detector.isPresent }
     private(set) var isScanning = false
     private(set) var hasPassword = false
     private(set) var accessibilityTrusted = false
@@ -28,13 +30,16 @@ final class ProximityLockStore {
     private var devicePickerState = ProximityDevicePickerState()
 
     @ObservationIgnored private let defaults: UserDefaults
-    @ObservationIgnored private lazy var systemController: ProximitySystemControlling = ProximitySystemController()
+    @ObservationIgnored private let makeSystemController: () -> ProximitySystemControlling
+    @ObservationIgnored private lazy var systemController = makeSystemController()
     @ObservationIgnored private let ownsBluetoothController: Bool
     @ObservationIgnored private var bluetoothController: ProximityBluetoothControlling?
+#if !SWIFT_PACKAGE
     @ObservationIgnored private var eventMonitor: ProximitySystemEventMonitor?
+    @ObservationIgnored private var updateTask: Task<Void, Never>?
+#endif
     @ObservationIgnored private var wakeTask: Task<Void, Never>?
     @ObservationIgnored private var unlockTask: Task<Void, Never>?
-    @ObservationIgnored private var updateTask: Task<Void, Never>?
     @ObservationIgnored private var started = false
     @ObservationIgnored private var displaySleeping = false
     @ObservationIgnored private var systemSleeping = false
@@ -46,7 +51,7 @@ final class ProximityLockStore {
     @ObservationIgnored private var playbackResumeTask: Task<Void, Never>?
 
     private enum Keys {
-        static let configuration = "proximity.configuration.v1"
+        static let configuration = "proximity.configuration.v2"
         static let selectedDeviceReportedName = "proximity.selected-device-name"
         static let deviceAliases = "proximity.device-aliases.v1"
         static let lastUpdateCheck = "proximity.last-update-check"
@@ -55,10 +60,11 @@ final class ProximityLockStore {
     init(
         defaults: UserDefaults = .standard,
         bluetoothController: ProximityBluetoothControlling? = nil,
-        systemController: ProximitySystemControlling? = nil
+        systemController: @autoclosure @escaping () -> ProximitySystemControlling
     ) {
         self.defaults = defaults
         self.bluetoothController = bluetoothController
+        makeSystemController = systemController
         ownsBluetoothController = bluetoothController == nil
         deviceAliases = defaults.dictionary(forKey: Keys.deviceAliases) as? [String: String] ?? [:]
 
@@ -69,13 +75,12 @@ final class ProximityLockStore {
             configuration = .default
         }
 
-        if let systemController {
-            self.systemController = systemController
+        if bluetoothController != nil {
             refreshSecurityState()
         }
     }
 
-#if DEBUG
+#if DEBUG && !SWIFT_PACKAGE
     convenience init(previewing bluetooth: PreviewBluetoothController, defaults: UserDefaults) {
         self.init(defaults: defaults, bluetoothController: bluetooth, systemController: PreviewProximitySystem())
         bluetooth.eventHandler = { [weak self] event in self?.handleBluetoothEvent(event) }
@@ -83,7 +88,6 @@ final class ProximityLockStore {
         bluetooth.startScanning()
         let phone = bluetooth.phone
         selectDevice(.init(id: phone.id, reportedName: phone.name))
-        handleBluetoothEvent(.signal(rssi: phone.rssi, active: true))
     }
 #endif
 
@@ -107,17 +111,11 @@ final class ProximityLockStore {
     }
 
     var availableUnlockRSSIValues: [Int] {
-        Self.rssiValues.filter {
-            guard let lockRSSI = configuration.lockRSSI else { return true }
-            return $0 >= lockRSSI
-        }
+        Self.rssiValues.filter { $0 >= configuration.lockRSSI + Self.rssiStep }
     }
 
     var availableLockRSSIValues: [Int] {
-        Self.rssiValues.filter {
-            guard let unlockRSSI = configuration.unlockRSSI else { return true }
-            return $0 <= unlockRSSI
-        }
+        Self.rssiValues.filter { $0 <= configuration.unlockRSSI - Self.rssiStep }
     }
 
     var statusText: String {
@@ -136,6 +134,9 @@ final class ProximityLockStore {
         case .unknown:
             return "正在初始化蓝牙"
         case .poweredOn:
+            if detector.state == .waiting {
+                return "等待设备"
+            }
             if let latestRSSI {
                 return "\(latestRSSI) dBm\(signalIsActive ? " · 主动" : "")"
             }
@@ -146,6 +147,9 @@ final class ProximityLockStore {
     var statusSystemImage: String {
         if bluetoothState == .poweredOff || bluetoothState == .unauthorized {
             return "bluetooth.slash"
+        }
+        if configuration.selectedDeviceID != nil, detector.state == .waiting {
+            return "hourglass"
         }
         if latestRSSI != nil {
             return "lock.open.display"
@@ -167,22 +171,23 @@ final class ProximityLockStore {
         }
         guard configuration.selectedDeviceID != nil else { return }
         observeSystemEvents()
-        if configuration.lockRSSI != nil {
+        if configuration.automaticLockEnabled {
             systemController.requestNotificationAuthorization()
         }
         refreshSecurityState()
-        promptForPasswordIfNeeded()
         AppTelemetry.proximity.info("Proximity lock module started")
     }
 
     private func prepareBluetooth() {
-        let bluetooth = bluetoothController
-            ?? ProximityBluetoothController(configuration: configuration)
-        bluetoothController = bluetooth
-        bluetooth.eventHandler = { [weak self] event in
+#if !SWIFT_PACKAGE
+        if bluetoothController == nil {
+            bluetoothController = ProximityBluetoothController(configuration: configuration)
+        }
+#endif
+        bluetoothController?.eventHandler = { [weak self] event in
             self?.handleBluetoothEvent(event)
         }
-        bluetooth.apply(configuration: configuration)
+        bluetoothController?.apply(configuration: configuration)
     }
 
     private func releaseIdleBluetooth() {
@@ -193,18 +198,27 @@ final class ProximityLockStore {
     }
 
     private func observeSystemEvents() {
+#if !SWIFT_PACKAGE
         guard eventMonitor == nil else { return }
         let eventMonitor = ProximitySystemEventMonitor()
         eventMonitor.handler = { [weak self] event in
             self?.handleSystemEvent(event)
         }
         self.eventMonitor = eventMonitor
+#endif
     }
 
     func updateConfiguration(_ newValue: ProximityConfiguration) {
         let oldConfiguration = configuration
         let oldDeviceID = configuration.selectedDeviceID
-        configuration = Self.normalized(newValue)
+        var updated = Self.normalized(newValue)
+        if oldDeviceID != updated.selectedDeviceID {
+            updated.lockRSSI = ProximityConfiguration.default.lockRSSI
+            updated.unlockRSSI = ProximityConfiguration.default.unlockRSSI
+            updated.approachAction = oldConfiguration.approachAction.wakesDisplay ? .wake : .disabled
+            resetMonitoringState()
+        }
+        configuration = updated
         saveConfiguration()
         if started, configuration.selectedDeviceID != nil, bluetoothController == nil {
             prepareBluetooth()
@@ -214,23 +228,18 @@ final class ProximityLockStore {
 
         if oldDeviceID != configuration.selectedDeviceID {
             if started, configuration.selectedDeviceID != nil { observeSystemEvents() }
-            cancelPendingUnlock()
             bluetoothController?.startMonitoring(deviceID: configuration.selectedDeviceID)
-            latestRSSI = nil
-            signalIsActive = false
-            isPresent = configuration.selectedDeviceID != nil
             if configuration.selectedDeviceID == nil {
-                wakeTask?.cancel()
-                wakeTask = nil
                 releaseIdleBluetooth()
             }
         }
-        if configuration.unlockRSSI == nil || configuration.wakeWithoutUnlocking {
+        if oldConfiguration.approachAction != configuration.approachAction {
             cancelPendingUnlock()
+            cancelPendingWake()
         }
         if configuration.selectedDeviceID != nil,
-           configuration.lockRSSI != nil,
-           (oldConfiguration.selectedDeviceID == nil || oldConfiguration.lockRSSI == nil) {
+           configuration.automaticLockEnabled,
+           (oldDeviceID == nil || !oldConfiguration.automaticLockEnabled) {
             systemController.requestNotificationAuthorization()
         }
         refreshSecurityState()
@@ -250,8 +259,6 @@ final class ProximityLockStore {
         updated.selectedDeviceID = selection.id
         defaults.set(selection.reportedName, forKey: Keys.selectedDeviceReportedName)
         updateConfiguration(updated)
-
-        promptForPasswordIfNeeded()
     }
 
     func stopMonitoring() {
@@ -313,12 +320,6 @@ final class ProximityLockStore {
         setPassword(password)
     }
 
-    private func promptForPasswordIfNeeded() {
-        if ProximityAutomaticUnlockPolicy.shouldPromptForPassword(configuration: configuration, hasPassword: hasPassword) {
-            promptForPassword()
-        }
-    }
-
     func setPassword(_ password: String) {
         guard !password.isEmpty else { return }
         do {
@@ -367,11 +368,20 @@ final class ProximityLockStore {
         lastError = nil
     }
 
+    private func resetMonitoringState() {
+        cancelPendingUnlock()
+        cancelPendingWake()
+        detector = ProximityPresenceDetector()
+        latestRSSI = nil
+        signalIsActive = false
+    }
+
     private func handleBluetoothEvent(_ event: ProximityBluetoothEvent) {
         switch event {
         case .state(let state):
             let previousState = bluetoothState
             bluetoothState = state
+            if state != .poweredOn { resetMonitoringState() }
             if state == .poweredOff, previousState != .poweredOff, configuration.selectedDeviceID != nil {
                 systemController.presentBluetoothPowerWarning()
             } else if state == .unauthorized {
@@ -390,13 +400,21 @@ final class ProximityLockStore {
                 )
             }
 
-        case .signal(let rssi, let active):
-            latestRSSI = rssi
+        case let .signal(deviceID, rssi, active, date):
+            guard deviceID == configuration.selectedDeviceID, bluetoothState == .poweredOn else { return }
+            let result = detector.receive(rssi: rssi, at: date, configuration: configuration)
+            latestRSSI = result.estimatedRSSI
             signalIsActive = active
+            if let reason = result.transition { handlePresence(reason) }
 
-        case .presence(let present, let reason):
-            isPresent = present
-            handlePresence(present: present, reason: reason)
+        case .tick(let date):
+            guard configuration.selectedDeviceID != nil, bluetoothState == .poweredOn else { return }
+            let result = detector.tick(at: date, configuration: configuration)
+            if result.signalWasLost {
+                latestRSSI = nil
+                signalIsActive = false
+            }
+            if let reason = result.transition { handlePresence(reason) }
         }
     }
 
@@ -436,22 +454,14 @@ final class ProximityLockStore {
         )
     }
 
-    private func handlePresence(
-        present: Bool,
-        reason: ProximityPresenceReason
-    ) {
-        guard configuration.selectedDeviceID != nil,
-              bluetoothState == .poweredOn else {
-            return
-        }
-
-        if present {
-            guard configuration.unlockRSSI != nil else { return }
+    private func handlePresence(_ reason: ProximityPresenceReason) {
+        if reason == .close {
+            guard configuration.approachAction != .disabled else { return }
             systemController.removeLockNotification()
 
             if displaySleeping,
                !systemSleeping,
-               configuration.wakeOnProximity {
+               configuration.approachAction.wakesDisplay {
                 systemController.wakeDisplay()
                 startWakeRetryTimer()
             }
@@ -460,7 +470,8 @@ final class ProximityLockStore {
         }
 
         cancelPendingUnlock()
-        if !systemController.isScreenLocked, configuration.lockRSSI != nil {
+        cancelPendingWake()
+        if configuration.automaticLockEnabled, !systemController.isScreenLocked {
             pauseNowPlayingIfNeeded()
             performLock(reason: reason)
         }
@@ -496,7 +507,6 @@ final class ProximityLockStore {
         if inScreensaver {
             systemController.sendEscapeKey()
         }
-        guard !configuration.wakeWithoutUnlocking else { return }
 
         unlockTask?.cancel()
         unlockTask = Task { @MainActor [weak self] in
@@ -559,12 +569,14 @@ final class ProximityLockStore {
 
         case .displayWake:
             displaySleeping = false
-            wakeTask?.cancel()
-            wakeTask = nil
+            // A display notification can finish a requested wake, but cannot establish a return.
+            guard wakeTask != nil else { return }
+            cancelPendingWake()
             tryUnlockScreen()
 
         case .systemSleep:
             cancelPendingUnlock()
+            cancelPendingWake()
             systemSleeping = true
 
         case .systemWake:
@@ -572,7 +584,6 @@ final class ProximityLockStore {
                 try? await Task.sleep(for: .seconds(1))
                 guard let self, !Task.isCancelled else { return }
                 self.systemSleeping = false
-                self.tryUnlockScreen()
             }
 
         case .screenLocked:
@@ -647,6 +658,11 @@ final class ProximityLockStore {
         unlockTask = nil
     }
 
+    private func cancelPendingWake() {
+        wakeTask?.cancel()
+        wakeTask = nil
+    }
+
     private func refreshSecurityState() {
         hasPassword = systemController.containsPassword
         accessibilityTrusted = systemController.isAccessibilityTrusted
@@ -660,6 +676,7 @@ final class ProximityLockStore {
     }
 
     private func checkForUpdatesIfNeeded() {
+#if !SWIFT_PACKAGE
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
             return
         }
@@ -693,23 +710,15 @@ final class ProximityLockStore {
                 releasesURL: checker.releasesURL
             )
         }
+#endif
     }
 
     private static func normalized(
         _ configuration: ProximityConfiguration
     ) -> ProximityConfiguration {
         var result = configuration
-        result.lockRSSI = result.lockRSSI.map {
-            min(max($0, minimumRSSI), maximumRSSI)
-        }
-        result.unlockRSSI = result.unlockRSSI.map {
-            min(max($0, minimumRSSI), maximumRSSI)
-        }
-        if let lockRSSI = result.lockRSSI,
-           let unlockRSSI = result.unlockRSSI,
-           lockRSSI > unlockRSSI {
-            result.lockRSSI = unlockRSSI
-        }
+        result.unlockRSSI = min(max(result.unlockRSSI, minimumRSSI + rssiStep), maximumRSSI)
+        result.lockRSSI = min(max(result.lockRSSI, minimumRSSI), result.unlockRSSI - rssiStep)
         result.minimumScanRSSI = min(
             max(result.minimumScanRSSI, minimumScanRSSIRange.lowerBound),
             minimumScanRSSIRange.upperBound

@@ -18,6 +18,7 @@
 ./script/test-isolated.sh --configuration Debug
 ./script/test-isolated.sh --configuration Release
 ./script/test-isolated.sh --filter IntelligenceIsolationTests
+./script/test-isolated.sh --filter ProximityMonitoringTests
 ```
 
 `build.sh` 将 Xcode 构建产物放在 `.build/DerivedData`。`test-isolated.sh` 使用 SwiftPM 的 `swiftbuild` 构建系统编译测试，再通过 `swiftpm-testing-helper` 在 macOS 沙盒内加载 `IsolatedTests.xctest`。可用 Swift Testing 的 `--filter` 参数筛选测试。隔离构建使用 `-enable-testing` 支持 `@testable`，Release 保持优化。
@@ -106,6 +107,12 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild \
 
 验收模型详情时，打开辅助功能检查器，从菜单栏面板点击一张模型卡片。确认检查器能读到「发布批次」和完整批次号，双击批次号能选中文字，点击「返回」后能再次看到原卡片。开启系统的「减弱动态效果」后，确认进入详情和返回都直接切换。关闭该选项时，两个方向都保留原有的淡入淡出和轻微缩放。
 
+### 蓝牙解锁的首次启用和设备切换
+
+首次选择监控设备后，确认自动锁定和播放控制已开启，靠近动作、被动模式、锁定后立即关闭显示器已关闭。此时不应弹出密码框。锁定和靠近阈值默认为 −80 和 −60 dBm，手动调整至少相差 5 dB。延迟锁定和无信号超时默认为 5 秒和 60 秒。
+
+启动、换设备或切回原设备后，在蓝牙正常时查看「等待设备」。超过无信号超时仍未确认设备在附近时，不应锁屏或输入密码。换设备会恢复默认阈值并关闭自动解锁。确认已存密码、延迟锁定、无信号超时和手动关闭的播放控制仍保留。
+
 ## 性能验证
 
 蓝牙解锁的空闲、主动监控、被动监控和离开返回场景见[优化前的性能基线](research/bluetooth-baseline.md)。复测时沿用同一台 Mac、监控设备和采样方法。
@@ -127,7 +134,8 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild \
 - SwiftPM 的 `random_thoughts` 库直接编译清单列出的生产 Swift 文件。缩放测试调用 `AppWindowCoordinator.showSettings()`，在窗口显示前验证初始尺寸、最小尺寸和宽高调整。设置通信测试用同一进程内的一对管道验证消息分段、顺序与断开。生产入口、两个应用 Delegate、设置进程启动、菜单栏状态项、蓝牙和系统操作适配器由 Xcode 应用目标编译。
 - 模型监控在生产环境用 URLSession 下载文件，再尝试映射文件以解码。隔离测试把合成响应写入各自的临时目录，验证成功、304 和失败时的文件清理。测试使用独立的 UserDefaults，通过调度屏障推进固定时钟。
 - 只有缓存可解码且有 ETag 时，模型刷新请求才发送 `If-None-Match`。验证 304 保留原评分和选择、更新刷新时间并清除失败提示。旧缓存缺少 ETag 时仍可显示，下一次刷新会请求完整数据。
-- 蓝牙信号、设备信息读取、解锁确认和密码更新使用合成读数、通知时间和钥匙串返回码测试。设备名称和按钮通过隐藏窗口验证。系统确认解锁后才执行对应的事件脚本和恢复播放。
+- 蓝牙隔离测试直接编译 `ProximityLockStore` 和设置通信代码。通过蓝牙和系统替身回放带时间戳的读数、超时和亮屏通知，验证首次选择、重启、切换设备以及自动锁定与靠近动作的四种组合。测试不连接真实设备，不操作真实钥匙串或锁屏。
+- 设备信息读取、解锁确认和密码更新使用合成读数、通知时间和钥匙串返回码测试。设备名称和按钮通过隐藏窗口验证。系统确认解锁后才执行对应的事件脚本和恢复播放。
 - 每次运行创建临时根目录，各测试使用独立目录和随机 UserDefaults suite。测试结束清理各自的目录和 suite，脚本退出清理整次运行目录。
 - 沙盒只允许测试加载器执行，阻止网络和蓝牙服务访问。用户主目录中的读取限于仓库，测试写入限于临时根目录。
 - 菜单测试检查原生菜单动作和快捷键，布局测试通过 `NSHostingView.fittingSize` 测量内容。两类测试均在无生产应用宿主的环境中执行。

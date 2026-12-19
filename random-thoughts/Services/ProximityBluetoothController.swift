@@ -3,17 +3,6 @@ import Foundation
 import OSLog
 
 @MainActor
-protocol ProximityBluetoothControlling: AnyObject {
-    var eventHandler: ((ProximityBluetoothEvent) -> Void)? { get set }
-
-    func apply(configuration: ProximityConfiguration)
-    func startMonitoring(deviceID: UUID?)
-    func startScanning()
-    func restartScanning()
-    func stopScanning()
-}
-
-@MainActor
 final class ProximityBluetoothController: NSObject, ProximityBluetoothControlling {
     var eventHandler: ((ProximityBluetoothEvent) -> Void)?
 
@@ -27,7 +16,6 @@ final class ProximityBluetoothController: NSObject, ProximityBluetoothControllin
     private var configuration: ProximityConfiguration
     private var discoveredDevices: [UUID: InternalDevice] = [:]
     private var monitoredPeripheral: CBPeripheral?
-    private var detector = ProximityPresenceDetector()
     private var scanMode = false
     private var metadataScan = ProximityMetadataScan()
     private var activeModeTask: Task<Void, Never>?
@@ -74,15 +62,7 @@ final class ProximityBluetoothController: NSObject, ProximityBluetoothControllin
 
         monitoredPeripheral = nil
         leaveActiveMode()
-        detector.reset(at: Date(), present: true)
         configuration.selectedDeviceID = deviceID
-
-        guard deviceID != nil else {
-            eventHandler?(.signal(rssi: nil, active: false))
-            reconcileScanning()
-            return
-        }
-
         reconcileScanning()
     }
 
@@ -163,15 +143,7 @@ final class ProximityBluetoothController: NSObject, ProximityBluetoothControllin
         let now = Date()
         if configuration.selectedDeviceID != nil,
            centralManager.state == .poweredOn {
-            let result = detector.tick(at: now, configuration: configuration)
-            if result.signalWasLost {
-                eventHandler?(.signal(rssi: nil, active: false))
-            }
-            if let transition = result.transition {
-                eventHandler?(
-                    .presence(isPresent: detector.isPresent, reason: transition)
-                )
-            }
+            eventHandler?(.tick(now))
         }
 
         let expiredIDs = discoveredDevices.compactMap { id, device in
@@ -185,22 +157,6 @@ final class ProximityBluetoothController: NSObject, ProximityBluetoothControllin
             discoveredDevices.removeValue(forKey: id)
         }
         publishDevices()
-    }
-
-    private func updateMonitoredPeripheral(rssi: Int) {
-        let result = detector.receive(
-            rssi: rssi,
-            at: Date(),
-            configuration: configuration
-        )
-        eventHandler?(
-            .signal(rssi: result.estimatedRSSI, active: activeModeTask != nil)
-        )
-        if let transition = result.transition {
-            eventHandler?(
-                .presence(isPresent: detector.isPresent, reason: transition)
-            )
-        }
     }
 
     private func connectMonitoredPeripheral() {
@@ -333,8 +289,6 @@ extension ProximityBluetoothController: CBCentralManagerDelegate {
         } else {
             metadataScan = ProximityMetadataScan()
             leaveActiveMode()
-            detector.reset(at: Date(), present: false)
-            eventHandler?(.signal(rssi: nil, active: false))
         }
     }
 
@@ -349,7 +303,7 @@ extension ProximityBluetoothController: CBCentralManagerDelegate {
         if peripheral.identifier == configuration.selectedDeviceID {
             monitoredPeripheral = peripheral
             if activeModeTask == nil {
-                updateMonitoredPeripheral(rssi: rssi)
+                eventHandler?(.signal(deviceID: peripheral.identifier, rssi: rssi, active: false, at: Date()))
                 if !configuration.passiveMode {
                     connectMonitoredPeripheral()
                 }
@@ -431,7 +385,7 @@ extension ProximityBluetoothController: CBPeripheralDelegate {
               let rssi = ProximityPresenceDetector.validRSSI(RSSI.intValue, error: error) else { return }
         lastActiveReadAt = Date()
         enterActiveMode(for: peripheral)
-        updateMonitoredPeripheral(rssi: rssi)
+        eventHandler?(.signal(deviceID: peripheral.identifier, rssi: rssi, active: true, at: Date()))
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {

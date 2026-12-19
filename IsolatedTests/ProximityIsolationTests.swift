@@ -5,11 +5,33 @@ import Testing
 
 @MainActor
 struct ProximityIsolationTests {
+    @Test func monitoringWaitsForNearbySignalsBeforeStartingTheLossTimeout() {
+        let start = Date(timeIntervalSince1970: 100)
+        let configuration = ProximityConfiguration.default
+        var detector = ProximityPresenceDetector()
+        #expect(!detector.isPresent)
+        #expect(detector.tick(at: start.addingTimeInterval(61), configuration: configuration).transition == nil)
+        _ = detector.receive(rssi: -95, at: start.addingTimeInterval(62), configuration: configuration)
+        #expect(detector.tick(at: start.addingTimeInterval(70), configuration: configuration).transition == nil)
+        _ = detector.receive(rssi: -50, at: start.addingTimeInterval(71), configuration: configuration)
+        #expect(!detector.isPresent)
+        #expect(detector.tick(at: start.addingTimeInterval(132), configuration: configuration).transition == nil)
+
+        _ = detector.receive(rssi: -55, at: start.addingTimeInterval(133), configuration: configuration)
+        #expect(!detector.isPresent)
+        _ = detector.receive(rssi: -55, at: start.addingTimeInterval(135), configuration: configuration)
+        #expect(detector.isPresent)
+        let loss = detector.tick(at: start.addingTimeInterval(195), configuration: configuration)
+        #expect(loss.signalWasLost)
+        #expect(loss.transition == .lost)
+    }
+
     @Test func invalidSamplesLetTheSignalExpireAndAValidSampleRestoresPresence() {
         let start = Date(timeIntervalSince1970: 100)
         let configuration = ProximityConfiguration.default
         var detector = ProximityPresenceDetector()
-        detector.reset(at: start)
+        _ = detector.receive(rssi: -45, at: start.addingTimeInterval(-2), configuration: configuration)
+        _ = detector.receive(rssi: -45, at: start, configuration: configuration)
         let invalid: [(Int, Error?)] = [(127, nil), (-128, nil), (21, nil), (-45, URLError(.unknown))]
         for (value, error) in invalid {
             let sample = ProximityPresenceDetector.validRSSI(value, error: error)
@@ -67,17 +89,14 @@ struct ProximityIsolationTests {
         #expect(scan.finish(watch) == true)
     }
 
-    @Test func passwordPromptRequiresSelectedDeviceAndPasswordEntry() {
+    @Test func automaticUnlockRequiresASelectedDeviceAndAPasswordAction() {
         var config = ProximityConfiguration.default
-        #expect(!ProximityAutomaticUnlockPolicy.shouldPromptForPassword(configuration: config, hasPassword: false))
+        config.approachAction = .unlock
+        #expect(!ProximityAutomaticUnlockPolicy.isEnabled(configuration: config))
         config.selectedDeviceID = UUID()
-        #expect(ProximityAutomaticUnlockPolicy.shouldPromptForPassword(configuration: config, hasPassword: false))
-        #expect(!ProximityAutomaticUnlockPolicy.shouldPromptForPassword(configuration: config, hasPassword: true))
-        config.wakeWithoutUnlocking = true
-        #expect(!ProximityAutomaticUnlockPolicy.shouldPromptForPassword(configuration: config, hasPassword: false))
-        config.wakeWithoutUnlocking = false
-        config.unlockRSSI = nil
-        #expect(!ProximityAutomaticUnlockPolicy.shouldPromptForPassword(configuration: config, hasPassword: false))
+        #expect(ProximityAutomaticUnlockPolicy.isEnabled(configuration: config))
+        config.approachAction = .wake
+        #expect(!ProximityAutomaticUnlockPolicy.isEnabled(configuration: config))
     }
 
     @Test(arguments: [errSecSuccess, errSecAuthFailed, errSecItemNotFound])
