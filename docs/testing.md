@@ -1,8 +1,14 @@
-# 构建与隔离测试
+# 构建与测试
 
-## 命令
+## 测试约定
 
-在仓库根目录运行以下命令。
+- 在 `IsolatedTests/` 编写隔离单元、集成与布局测试。使用 Swift Testing 的 `@Test`、`#expect` 和 `#require`。测试名应描述具体行为，例如 `limitsTrackedPointsToConfiguredMaximum`。
+- 持久化测试使用独立的 `UserDefaults` suite，并在 `defer` 中清理。修改数据解码、Store 逻辑或固定布局尺寸时，补充回归测试。
+- 旧生产宿主测试位于 `random-thoughtsTests/`。启动与交互测试位于 `random-thoughtsUITests/`，使用 XCTest。
+
+## 构建与隔离测试
+
+在仓库根目录运行以下命令。`./script/build.sh` 默认只构建 Debug 应用，不会启动或终止应用。`./script/test-isolated.sh` 默认运行 Debug 隔离测试，无需生产应用宿主。
 
 ```bash
 ./script/build.sh --configuration Debug
@@ -12,7 +18,7 @@
 ./script/test-isolated.sh --filter IntelligenceIsolationTests
 ```
 
-`build.sh` 调用 Xcode 纯构建，产物位于 `.build/DerivedData`。`test-isolated.sh` 使用 SwiftPM 的 `swiftbuild` 构建系统编译测试，再通过 `swiftpm-testing-helper` 在 macOS 沙盒内加载 `IsolatedTests.xctest`。隔离测试默认使用 Debug，接受 Swift Testing 的 `--filter` 参数。隔离构建使用 `-enable-testing` 支持 `@testable`，Release 保持优化。
+`build.sh` 将 Xcode 构建产物放在 `.build/DerivedData`。`test-isolated.sh` 使用 SwiftPM 的 `swiftbuild` 构建系统编译测试，再通过 `swiftpm-testing-helper` 在 macOS 沙盒内加载 `IsolatedTests.xctest`。可用 Swift Testing 的 `--filter` 参数筛选测试。隔离构建使用 `-enable-testing` 支持 `@testable`，Release 保持优化。
 
 如需检查旧宿主和 UI 测试能否编译，使用以下命令。
 
@@ -23,7 +29,31 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild \
   -derivedDataPath .build/DerivedData CODE_SIGNING_ALLOWED=NO build-for-testing
 ```
 
-执行旧宿主或 UI 测试会启动应用，需要单独授权。实际窗口聚焦、Dock 切换、快捷键和蓝牙交互在启动应用后验收。从菜单栏面板点击「设置」或「打开设置」时，确认面板关闭并显示设置窗口。再次点击菜单栏图标，应能立即打开面板。
+## 启动与调试
+
+用户通过 Xcode 运行和调试应用。以下命令会启动应用，仅在用户明确要求时执行。UI 测试还需要活跃的 macOS 图形会话。
+
+`./script/build_and_run.sh` 会先尝试终止从 `.build/DerivedData` 运行的同一应用，再构建 Debug 版本。各模式的行为如下。
+
+| 命令 | 行为 |
+| --- | --- |
+| `./script/build_and_run.sh run` | 启动应用 |
+| `./script/build_and_run.sh verify` | 启动后确认进程仍在运行 |
+| `./script/build_and_run.sh logs` | 启动并输出应用日志 |
+| `./script/build_and_run.sh telemetry` | 启动并筛选应用遥测 |
+| `./script/build_and_run.sh debug` | 在 LLDB 下启动 |
+
+以下命令执行旧生产宿主测试和 UI 测试。
+
+```bash
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild \
+  -project random-thoughts.xcodeproj -scheme random-thoughts \
+  -destination 'platform=macOS' test
+```
+
+## 交互验收
+
+实际窗口聚焦、Dock 切换、快捷键和蓝牙交互在启动应用后验收。从菜单栏面板点击「设置」或「打开设置」时，确认面板关闭并显示设置窗口。再次点击菜单栏图标，应能立即打开面板。
 
 验收菜单栏入口时，用 Xcode 调试启动，确认图标出现，点击能打开和关闭面板。反复进入模型详情再返回，确认控制台没有 `layoutSubtreeIfNeeded` 或 `NSHostingView is being laid out reentrantly` 布局重入警告。
 
@@ -59,6 +89,10 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild \
 
 ## 性能验证
 
+使用相同的构建配置、数据和交互步骤比较版本。分别记录冷启动、空闲、面板展开、切换详情、设置打开和全部收起后的 CPU 与物理内存占用。
+
+设置窗口打开期间同时采样主进程和设置子进程。先将同一时刻的占用相加，再从合计值中取峰值。关闭窗口后确认子进程退出，并观察主进程的空闲占用。
+
 检查设置进程的 CPU 时，使用超过一屏的模型数据。分别记录打开窗口、辅助功能读取屏幕外单元格和读取结束后的占用。确认读取不改变滚动位置，屏幕外的模型名称、档位和勾选状态与滚动到对应行后的一致。
 
 ## Xcode Canvas
@@ -69,7 +103,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild \
 
 ## 隔离边界
 
-- SwiftPM 的 `random_thoughts` 库直接编译清单列出的生产 Swift 文件。缩放测试调用 `AppWindowCoordinator.showSettings()`，在窗口显示前验证初始尺寸、最小尺寸和宽高调整。设置通信测试用同一进程内的一对管道验证消息分段、顺序与断开。生产入口、两个应用 Delegate、菜单栏状态项、蓝牙和系统操作适配器由 Xcode 应用目标编译。
+- SwiftPM 的 `random_thoughts` 库直接编译清单列出的生产 Swift 文件。缩放测试调用 `AppWindowCoordinator.showSettings()`，在窗口显示前验证初始尺寸、最小尺寸和宽高调整。设置通信测试用同一进程内的一对管道验证消息分段、顺序与断开。生产入口、两个应用 Delegate、设置进程启动、菜单栏状态项、蓝牙和系统操作适配器由 Xcode 应用目标编译。
 - 模型监控在生产环境用 URLSession 下载文件，再尝试映射文件以解码。隔离测试把合成响应写入各自的临时目录，验证成功、304 和失败时的文件清理。测试使用独立的 UserDefaults，通过调度屏障推进固定时钟。
 - 只有缓存可解码且有 ETag 时，模型刷新请求才发送 `If-None-Match`。验证 304 保留原评分和选择、更新刷新时间并清除失败提示。旧缓存缺少 ETag 时仍可显示，下一次刷新会请求完整数据。
 - 蓝牙信号、设备信息读取、解锁确认和密码更新使用合成读数、通知时间和钥匙串返回码测试。设备名称和按钮通过隐藏窗口验证。系统确认解锁后才执行对应的事件脚本和恢复播放。
