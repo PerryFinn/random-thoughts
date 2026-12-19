@@ -352,14 +352,14 @@ struct ProximityMonitoringTests {
         #expect(system.enteredPasswords.isEmpty)
     }
 
-    @Test(arguments: LockSource.allCases)
-    func signalRecoveryWithoutDepartureKeepsTheScreenLocked(source: LockSource) async throws {
+    @Test(arguments: LockSource.allCases, [false, true])
+    func signalRecoveryWithoutDepartureKeepsTheScreenLocked(source: LockSource, sleeping: Bool) async throws {
         let environment = try IsolatedTestEnvironment()
         defer { environment.close() }
         let (store, bluetooth, system) = try lockWithoutDeparture(source, in: environment)
         let start = environment.clock.now
         if source != .automatic { bluetooth.send(.tick(start.addingTimeInterval(62))) }
-        store.handleSystemEvent(.displaySleep)
+        if sleeping { store.handleSystemEvent(.displaySleep) }
         bluetooth.sendReadings([-50, -50], startingAt: start.addingTimeInterval(65))
         #expect(store.isPresent)
         #expect(system.lockNotification == nil)
@@ -367,26 +367,263 @@ struct ProximityMonitoringTests {
         store.handleSystemEvent(.displayWake)
         await waitUntil(timeout: .seconds(1)) { !system.enteredPasswords.isEmpty }
         #expect(system.enteredPasswords.isEmpty)
+
+        store.handleSystemEvent(.displaySleep)
+        bluetooth.sendReadings(
+            Array(repeating: -95, count: 12) + [-50, -50], startingAt: start.addingTimeInterval(70)
+        )
+        #expect(system.wakeRequests == 1)
+        store.handleSystemEvent(.displayWake)
+        await waitUntil(timeout: .seconds(2)) { !system.enteredPasswords.isEmpty }
+        #expect(system.enteredPasswords == ["test"])
     }
 
-    @Test(arguments: [ProximityApproachAction.wake, .unlock, .wakeAndUnlock])
-    func manualLockWhileAlreadyAwayAllowsTheSelectedActionOnReturn(action: ProximityApproachAction) async throws {
+    @Test func wakeOnlyTriesAtMostThreeTimesWithoutPasswordOrAccessibility() async throws {
         let environment = try IsolatedTestEnvironment()
         defer { environment.close() }
         let (store, bluetooth, system) = startMonitoringWithPassword(in: environment)
-        store.setConfigurationValue(\.automaticLockEnabled, to: false)
-        store.setConfigurationValue(\.approachAction, to: action)
+        system.accessibilityTrusted = false
+        store.handleSettings(.deletePassword)
+        store.setConfigurationValue(\.approachAction, to: .wake)
+        #expect(!store.settingsSnapshot.automaticUnlockPaused)
+        let start = environment.clock.now
+        bluetooth.sendReadings([-50, -50] + Array(repeating: -95, count: 12), startingAt: start)
+        try #require(system.screenLocked)
+        store.handleSystemEvent(.displaySleep)
+        bluetooth.sendReadings([-50, -50], startingAt: start.addingTimeInterval(15))
+        try #require(system.wakeRequests == 1)
+
+        let clock = environment.clock
+        for attempt in 1...2 {
+            await clock.waitForSleep(number: attempt)
+            clock.advance(by: 0.9)
+            await Task.yield()
+            #expect(system.wakeRequests == attempt)
+            clock.advance(by: 0.1)
+            await waitUntil(timeout: .seconds(1)) { system.wakeRequests > attempt }
+            try #require(system.wakeRequests == attempt + 1)
+        }
+        clock.advance(by: 60)
+        await waitUntil(timeout: .milliseconds(100)) { system.wakeRequests > 3 }
+        #expect(system.wakeRequests == 3)
+        store.handleSystemEvent(.displayWake)
+        #expect(system.enteredPasswords.isEmpty)
+        #expect(system.passwordPrompts == 0)
+        #expect(system.accessibilityPermissionRequests == 0)
+        #expect(store.settingsSnapshot.lastError == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func onlyAWakeDuringTheRetryWindowCanUnlockAfterTheLastRequest(displayResponds: Bool) async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let (store, bluetooth, system) = startMonitoringWithPassword(in: environment)
+        store.setConfigurationValue(\.approachAction, to: .wakeAndUnlock)
+        let clock = environment.clock
+        bluetooth.sendReadings([-50, -50] + Array(repeating: -95, count: 12), startingAt: clock.now)
+        store.handleSystemEvent(.displaySleep)
+        bluetooth.sendReadings([-50, -50], startingAt: clock.now.addingTimeInterval(15))
+
+        for attempt in 1...2 {
+            await clock.waitForSleep(number: attempt)
+            clock.advance(by: 1)
+        }
+        await waitUntil(timeout: .seconds(1)) { system.wakeRequests == 3 }
+        try #require(system.wakeRequests == 3)
+        #expect(system.enteredPasswords.isEmpty)
+        if !displayResponds {
+            clock.advance(by: 60)
+            await Task.yield()
+        }
+        store.handleSystemEvent(.displayWake)
+        store.handleSystemEvent(.displayWake)
+        await waitUntil(timeout: .seconds(1)) { !system.enteredPasswords.isEmpty }
+        #expect(system.enteredPasswords == (displayResponds ? ["test"] : []))
+    }
+
+    enum WakeInterruption: CaseIterable {
+        case awake, away, sleeping, disabled, stopped, switched, signalLost
+    }
+
+    @Test(arguments: WakeInterruption.allCases)
+    func wakeRetriesStopWhenNoLongerNeeded(interruption: WakeInterruption) async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let (store, bluetooth, system) = startMonitoringWithPassword(in: environment)
+        store.setConfigurationValue(\.approachAction, to: .wakeAndUnlock)
+        let clock = environment.clock
+        bluetooth.sendReadings([-50, -50] + Array(repeating: -95, count: 12), startingAt: clock.now)
+        store.handleSystemEvent(.displaySleep)
+        bluetooth.sendReadings([-50, -50], startingAt: clock.now.addingTimeInterval(15))
+        try #require(system.wakeRequests == 1)
+        await clock.waitForSleep(number: 1)
+
+        switch interruption {
+        case .awake: store.handleSystemEvent(.displayWake)
+        case .away:
+            bluetooth.sendReadings(Array(repeating: -95, count: 12), startingAt: clock.now.addingTimeInterval(17))
+        case .sleeping: store.handleSystemEvent(.systemSleep)
+        case .disabled:
+            store.setConfigurationValue(\.approachAction, to: .disabled)
+            store.setConfigurationValue(\.approachAction, to: .wakeAndUnlock)
+        case .stopped: store.handleSettings(.stopMonitoring)
+        case .switched: store.handleSettings(.select(.init(id: UUID(), reportedName: "手表")))
+        case .signalLost: bluetooth.send(.tick(clock.now.addingTimeInterval(77)))
+        }
+        clock.advance(by: 1)
+        await waitUntil(timeout: .milliseconds(100)) { system.wakeRequests > 1 }
+        #expect(system.wakeRequests == 1)
+        store.handleSystemEvent(.displayWake)
+        await waitUntil(timeout: .seconds(1)) { !system.enteredPasswords.isEmpty }
+        #expect(system.enteredPasswords == (interruption == .awake ? ["test"] : []))
+    }
+
+    enum MissingRequirement: CaseIterable {
+        case password, accessibility
+    }
+
+    @Test(arguments: MissingRequirement.allCases)
+    func losingAccessDuringPasswordEntryShowsTheCauseInSettingsWithoutAnAlert(
+        missing: MissingRequirement
+    ) async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let (store, _, system) = try returnAfterAutomaticLock(in: environment)
+        switch missing {
+        case .password: system.password = nil
+        case .accessibility: system.accessibilityTrusted = false
+        }
+        await waitUntil(timeout: .seconds(2)) {
+            !store.hasPassword || !store.accessibilityTrusted || store.lastError != nil
+        }
+        let snapshot = store.settingsSnapshot
+        #expect(snapshot.automaticUnlockPaused)
+        #expect(snapshot.hasPassword == (missing != .password))
+        #expect(snapshot.accessibilityTrusted == (missing != .accessibility))
+        #expect(snapshot.lastError == nil)
+        #expect(snapshot.configuration.approachAction == .unlock)
+        #expect(system.enteredPasswords.isEmpty)
+        #expect(system.passwordPrompts == 0)
+        #expect(system.accessibilityPermissionRequests == 0)
+    }
+
+    @Test(arguments: MissingRequirement.allCases)
+    func repairingUnlockWhileAwayKeepsTheCurrentReturnWakeOnly(missing: MissingRequirement) async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let (store, bluetooth, system) = startMonitoringWithPassword(in: environment)
+        store.setConfigurationValue(\.approachAction, to: .wakeAndUnlock)
+        let start = environment.clock.now
+        switch missing {
+        case .password: store.handleSettings(.deletePassword)
+        case .accessibility: system.accessibilityTrusted = false
+        }
+        bluetooth.sendReadings([-50, -50] + Array(repeating: -95, count: 12), startingAt: start)
+        try #require(system.lockNotification == .away)
+        store.handleSystemEvent(.displaySleep)
+
+        #expect(store.settingsSnapshot.automaticUnlockPaused)
+        switch missing {
+        case .password:
+            system.password = "test"
+            store.handleSettings(.promptForPassword)
+            #expect(system.passwordPrompts == 1)
+        case .accessibility:
+            store.handleSettings(.requestAccessibilityPermission)
+            #expect(system.accessibilityPermissionRequests == 1)
+            system.accessibilityTrusted = true
+            store.handleSettings(.refreshSystemState)
+        }
+        #expect(!store.settingsSnapshot.automaticUnlockPaused)
+        bluetooth.sendReadings([-50, -50], startingAt: start.addingTimeInterval(15))
+        #expect(system.wakeRequests == 1)
+        store.handleSystemEvent(.displayWake)
+        await waitUntil(timeout: .seconds(1)) { !system.enteredPasswords.isEmpty }
+        #expect(system.enteredPasswords.isEmpty)
+    }
+
+    @Test(arguments: MissingRequirement.allCases, [false, true])
+    func restoringUnlockRequiresAnotherDepartureAndReturn(
+        missing: MissingRequirement, lostWhileWaking: Bool
+    ) async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let (store, bluetooth, system) = startMonitoringWithPassword(in: environment)
+        store.setConfigurationValue(\.approachAction, to: .wakeAndUnlock)
+        let clock = environment.clock
+        let start = clock.now
+        bluetooth.sendReadings([-50, -50] + Array(repeating: -95, count: 12), startingAt: start)
+        try #require(system.screenLocked)
+        store.handleSystemEvent(.displaySleep)
+        func removeRequirement() {
+            switch missing {
+            case .password: system.password = nil
+            case .accessibility: system.accessibilityTrusted = false
+            }
+        }
+        if !lostWhileWaking { removeRequirement() }
+        bluetooth.sendReadings([-50, -50], startingAt: start.addingTimeInterval(15))
+        try #require(system.wakeRequests == 1)
+        await clock.waitForSleep(number: 1)
+        clock.advance(by: 1)
+        await waitUntil(timeout: .seconds(1)) { system.wakeRequests == 2 }
+        #expect(system.wakeRequests == 2)
+        if lostWhileWaking {
+            removeRequirement()
+            store.handleSystemEvent(.displayWake)
+        }
+        #expect(store.settingsSnapshot.hasPassword == (missing != .password))
+        #expect(store.settingsSnapshot.accessibilityTrusted == (missing != .accessibility))
+        #expect(store.settingsSnapshot.lastError == nil)
+        #expect(system.passwordPrompts == 0)
+        #expect(system.accessibilityPermissionRequests == 0)
+
+        system.password = "test"
+        system.accessibilityTrusted = true
+        store.handleSettings(.refreshSystemState)
+        store.handleSystemEvent(.displayWake)
+        await waitUntil(timeout: .seconds(1)) { !system.enteredPasswords.isEmpty }
+        #expect(system.enteredPasswords.isEmpty)
+
+        bluetooth.sendReadings(
+            Array(repeating: -95, count: 12) + [-50, -50], startingAt: start.addingTimeInterval(20)
+        )
+        await waitUntil(timeout: .seconds(2)) { !system.enteredPasswords.isEmpty }
+        #expect(system.enteredPasswords == ["test"])
+    }
+
+    @Test(arguments: [
+        (ProximityApproachAction.disabled, sleeping: false, wakes: 0, unlocks: false),
+        (.disabled, sleeping: true, wakes: 0, unlocks: false),
+        (.wake, sleeping: false, wakes: 0, unlocks: false),
+        (.wake, sleeping: true, wakes: 1, unlocks: false),
+        (.unlock, sleeping: false, wakes: 0, unlocks: true),
+        (.unlock, sleeping: true, wakes: 0, unlocks: false),
+        (.wakeAndUnlock, sleeping: false, wakes: 0, unlocks: true),
+        (.wakeAndUnlock, sleeping: true, wakes: 1, unlocks: true)
+    ])
+    func manualLockWhileAlreadyAwayAllowsTheSelectedActionOnReturn(
+        action: ProximityApproachAction, sleeping: Bool, wakes: Int, unlocks: Bool
+    ) async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let (store, bluetooth, system) = startMonitoringWithPassword(in: environment)
+        var settings = store.configuration
+        settings.automaticLockEnabled = false
+        settings.approachAction = action
+        store.handleSettings(.configure(settings))
+        #expect(store.settingsSnapshot.configuration.approachAction == action)
         let start = environment.clock.now
         bluetooth.sendReadings([-50, -50] + Array(repeating: -95, count: 12), startingAt: start)
         store.lockNow()
         store.handleSystemEvent(.screenLocked)
-        if action != .unlock { store.handleSystemEvent(.displaySleep) }
+        if sleeping { store.handleSystemEvent(.displaySleep) }
 
         bluetooth.sendReadings([-50, -50], startingAt: start.addingTimeInterval(15))
-        #expect(system.wakeRequests == (action == .unlock ? 0 : 1))
+        #expect(system.wakeRequests == wakes)
         store.handleSystemEvent(.displayWake)
-        await waitUntil(timeout: action == .wake ? .seconds(1) : .seconds(3)) { !system.enteredPasswords.isEmpty }
-        #expect(system.enteredPasswords == (action == .wake ? [] : ["test"]))
+        await waitUntil(timeout: unlocks ? .seconds(3) : .seconds(1)) { !system.enteredPasswords.isEmpty }
+        #expect(system.enteredPasswords == (unlocks ? ["test"] : []))
     }
 
     @Test(arguments: [ProximityApproachAction.unlock, .wakeAndUnlock])

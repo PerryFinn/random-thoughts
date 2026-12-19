@@ -60,4 +60,8 @@ nonisolated struct ProximitySettingsSnapshot: Codable, Sendable {
     let availableUnlockRSSIValues: [Int]
     let availableLockRSSIValues: [Int]
     let devicePickerEntries: [ProximityDevicePickerEntry]
+
+    var automaticUnlockPaused: Bool {
+        configuration.approachAction.unlocks && (!hasPassword || !accessibilityTrusted)
+    }
 }

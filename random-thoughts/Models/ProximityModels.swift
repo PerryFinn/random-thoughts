@@ -22,7 +22,7 @@ enum ProximityPresenceReason: String, Equatable, Sendable {
     case lost
 }
 
-enum ProximityApproachAction: String, Codable, Sendable {
+nonisolated enum ProximityApproachAction: String, Codable, Sendable {
     case disabled, wake, unlock, wakeAndUnlock
 
     var wakesDisplay: Bool { self == .wake || self == .wakeAndUnlock }

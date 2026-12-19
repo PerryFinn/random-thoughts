@@ -40,6 +40,7 @@ final class ProximityLockStore {
     @ObservationIgnored private var updateTask: Task<Void, Never>?
 #endif
     @ObservationIgnored private var wakeTask: Task<Void, Never>?
+    @ObservationIgnored private var unlockEligibleOnReturn = false
     @ObservationIgnored private var unlockOnWakeDeviceID: UUID?
     @ObservationIgnored private var unlockTask: Task<Void, Never>?
     @ObservationIgnored private var started = false
@@ -481,20 +482,26 @@ final class ProximityLockStore {
             guard previousState == .away, !systemSleeping,
                   let deviceID = configuration.selectedDeviceID else { return }
 
+            if configuration.approachAction.unlocks { refreshUnlockRequirements() }
+            let shouldUnlock = configuration.approachAction.unlocks && unlockEligibleOnReturn
             if displaySleeping {
                 guard configuration.approachAction.wakesDisplay else { return }
-                if configuration.approachAction.unlocks, systemController.isScreenLocked {
+                if shouldUnlock, systemController.isScreenLocked {
                     unlockOnWakeDeviceID = deviceID
                 }
                 systemController.wakeDisplay()
                 startWakeRetryTimer()
-            } else {
+            } else if shouldUnlock {
                 tryUnlockScreen(for: deviceID)
             }
             return
         }
 
         cancelPendingApproachActions()
+        if reason == .away {
+            if configuration.approachAction.unlocks { refreshUnlockRequirements() }
+            unlockEligibleOnReturn = hasPassword && accessibilityTrusted
+        }
         if canAutomaticallyLock(for: reason), !systemController.isScreenLocked {
             performLock(automaticReason: reason)
         }
@@ -607,20 +614,18 @@ final class ProximityLockStore {
                 return
             }
 
-            guard self.systemController.isAccessibilityTrusted else {
-                self.accessibilityTrusted = false
-                self.lastError = "尚未获得辅助功能权限，无法自动输入登录密码。"
-                return
-            }
+            self.accessibilityTrusted = self.systemController.isAccessibilityTrusted
+            guard self.accessibilityTrusted else { return }
 
             do {
                 guard let password = try self.systemController.fetchPassword(), !password.isEmpty else {
-                    self.lastError = "尚未设置 macOS 登录密码，无法自动解锁。"
+                    self.hasPassword = false
                     return
                 }
+                self.accessibilityTrusted = self.systemController.isAccessibilityTrusted
                 guard !Task.isCancelled,
                       self.canAttemptAutomaticUnlock(for: deviceID),
-                      self.systemController.isAccessibilityTrusted else {
+                      self.accessibilityTrusted else {
                     return
                 }
                 self.unlockCycle.passwordEntered(at: Date())
@@ -668,6 +673,8 @@ final class ProximityLockStore {
             cancelPendingWake()
             if let deviceID = unlockOnWakeDeviceID {
                 unlockOnWakeDeviceID = nil
+                refreshUnlockRequirements()
+                guard unlockEligibleOnReturn else { return }
                 tryUnlockScreen(for: deviceID)
             }
 
@@ -732,12 +739,17 @@ final class ProximityLockStore {
 
     private func startWakeRetryTimer() {
         wakeTask?.cancel()
-        wakeTask = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-                guard let self, !Task.isCancelled else { return }
+        wakeTask = Task { @MainActor [weak self, sleep] in
+            for _ in 0..<2 {
+                do { try await sleep(1) } catch { return }
+                guard let self, !Task.isCancelled, self.displaySleeping, !self.systemSleeping,
+                      self.isPresent, self.configuration.approachAction.wakesDisplay else { return }
                 self.systemController.wakeDisplay()
             }
+            // Give the final request the same response time. A later manual wake is a separate event.
+            guard self?.unlockOnWakeDeviceID != nil else { return }
+            do { try await sleep(1) } catch { return }
+            if !Task.isCancelled { self?.unlockOnWakeDeviceID = nil }
         }
     }
 
@@ -769,12 +781,18 @@ final class ProximityLockStore {
     }
 
     private func refreshSecurityState() {
+        refreshUnlockRequirements()
+        launchAtLoginRequested = systemController.isLaunchAtLoginRequested
+    }
+
+    private func refreshUnlockRequirements() {
         hasPassword = systemController.containsPassword
         accessibilityTrusted = systemController.isAccessibilityTrusted
         if !hasPassword || !accessibilityTrusted {
+            // Repairing a requirement cannot authorize a departure that already happened.
+            unlockEligibleOnReturn = false
             cancelPendingUnlock()
         }
-        launchAtLoginRequested = systemController.isLaunchAtLoginRequested
     }
 
     private func saveConfiguration() {

@@ -158,14 +158,9 @@ struct ProximitySettingsView: View {
     private var securitySection: some View {
         Section {
             LabeledContent("登录密码") {
-                Label(
-                    store.hasPassword ? "已存储在钥匙串" : "尚未设置",
-                    systemImage: store.hasPassword ? "checkmark.circle.fill" : "exclamationmark.circle"
-                )
-                .foregroundStyle(store.hasPassword ? Color.green : Color.orange)
-            }
+                Text(store.hasPassword ? "已存储在钥匙串" : "未设置")
+                    .foregroundStyle(.secondary)
 
-            HStack {
                 Button(store.hasPassword ? "更改密码…" : "设置密码…") {
                     send(.promptForPassword)
                 }
@@ -180,25 +175,29 @@ struct ProximitySettingsView: View {
             }
 
             LabeledContent("辅助功能") {
-                Label(
-                    store.accessibilityTrusted ? "已授权" : "需要授权",
-                    systemImage: store.accessibilityTrusted
-                        ? "checkmark.circle.fill"
-                        : "exclamationmark.triangle.fill"
-                )
-                .foregroundStyle(store.accessibilityTrusted ? Color.green : Color.orange)
-            }
+                Text(store.accessibilityTrusted ? "已授权" : "未授权")
+                    .foregroundStyle(.secondary)
 
-            if !store.accessibilityTrusted {
-                Button("请求辅助功能权限") {
-                    send(.requestAccessibilityPermission)
+                if !store.accessibilityTrusted {
+                    Button("请求辅助功能权限…") {
+                        send(.requestAccessibilityPermission)
+                    }
+                    .pointerStyle(.link)
                 }
-                .pointerStyle(.link)
             }
         } header: {
-            Text("自动解锁与权限")
+            if store.automaticUnlockPaused {
+                Label("自动解锁已暂停", systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+            } else {
+                Text("自动解锁与权限")
+            }
         } footer: {
-            Text("自动解锁会从钥匙串读取当前用户密码，并通过辅助功能向锁屏界面输入。")
+            if store.automaticUnlockPaused {
+                Text("设置好登录密码并授权后，设备下次远离再靠近时才会自动解锁。")
+            } else {
+                Text("自动解锁会从钥匙串读取当前用户密码，并通过辅助功能向锁屏界面输入。")
+            }
         }
     }
 
