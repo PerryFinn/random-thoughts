@@ -44,7 +44,8 @@ final class PreviewProximitySystem: ProximitySystemControlling {
     func wakeDisplay() {}
     func sendEscapeKey() {}
     func enterPassword(_ password: String) {}
-    func pauseNowPlaying(completion: @escaping (Bool) -> Void) { completion(false) }
+    func checkNowPlaying(completion: @escaping (Bool) -> Void) { completion(false) }
+    func pauseNowPlaying() -> Bool { false }
     func resumeNowPlaying() {}
     func runEventScript(argument: String, rssi: Int?) {}
     func openApplicationScriptsFolder() {}

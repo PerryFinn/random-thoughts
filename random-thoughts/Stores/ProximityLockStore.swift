@@ -48,11 +48,15 @@ final class ProximityLockStore {
     @ObservationIgnored private var displaySleeping = false
     @ObservationIgnored private var systemSleeping = false
     @ObservationIgnored private var inScreensaver = false
-    @ObservationIgnored private var nowPlayingWasPlaying = false
+    @ObservationIgnored private var playbackState = PlaybackState.idle
     @ObservationIgnored private var pendingLock: PendingLock?
+    @ObservationIgnored private var lockedAutomatically = false
     @ObservationIgnored private var unlockCycle = ProximityScreenUnlockPolicy()
     @ObservationIgnored private var unlockConfirmationTask: Task<Void, Never>?
-    @ObservationIgnored private var playbackResumeTask: Task<Void, Never>?
+
+    private enum PlaybackState: Equatable {
+        case idle, checking(UUID), pausedByApp
+    }
 
     private struct PendingLock {
         let automaticReason: ProximityPresenceReason?
@@ -232,6 +236,7 @@ final class ProximityLockStore {
             updated.unlockRSSI = ProximityConfiguration.default.unlockRSSI
             updated.approachAction = oldConfiguration.approachAction.wakesDisplay ? .wake : .disabled
             resetMonitoringState()
+            lockedAutomatically = false
         } else if oldConfiguration.approachAction != updated.approachAction {
             cancelPendingApproachActions()
         }
@@ -584,16 +589,19 @@ final class ProximityLockStore {
     private func screenDidLock() {
         unlockConfirmationTask?.cancel()
         unlockConfirmationTask = nil
-        playbackResumeTask?.cancel()
         unlockCycle.screenDidLock()
         guard let lock = pendingLock else { return }
         lock.confirmationTask?.cancel()
         pendingLock = nil
-        guard lock.hasAcceptedRequest else { return }
+        guard lock.hasAcceptedRequest else {
+            if case .checking = playbackState { playbackState = .idle }
+            return
+        }
         if configuration.turnOffDisplayOnLock {
             systemController.sleepDisplay()
         }
         if let reason = lock.automaticReason {
+            lockedAutomatically = true
             systemController.notifyLocked(reason: reason)
             systemController.runEventScript(argument: reason.rawValue, rssi: lock.rssi)
         }
@@ -643,27 +651,20 @@ final class ProximityLockStore {
 
     private func pauseNowPlayingIfNeeded() {
         guard configuration.pauseNowPlaying else { return }
-        systemController.pauseNowPlaying { [weak self] wasPlaying in
-            guard let self, wasPlaying else { return }
-            self.nowPlayingWasPlaying = true
-            // A rejected lock can finish before the media callback arrives.
-            if self.pendingLock == nil, !self.systemController.isScreenLocked {
-                self.resumeNowPlayingIfNeeded()
-            }
+        let checkID = UUID()
+        playbackState = .checking(checkID)
+        systemController.checkNowPlaying { [weak self] isPlaying in
+            guard let self, self.playbackState == .checking(checkID) else { return }
+            let paused = isPlaying && self.configuration.pauseNowPlaying && self.systemController.pauseNowPlaying()
+            self.playbackState = paused ? .pausedByApp : .idle
         }
     }
 
     private func resumeNowPlayingIfNeeded() {
-        guard configuration.pauseNowPlaying, nowPlayingWasPlaying else { return }
-        playbackResumeTask?.cancel()
-        playbackResumeTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(500))
-            guard let self, !Task.isCancelled, self.pendingLock == nil, !self.systemController.isScreenLocked else {
-                return
-            }
-            self.systemController.resumeNowPlaying()
-            self.nowPlayingWasPlaying = false
-        }
+        guard pendingLock == nil else { return }
+        let paused = playbackState == .pausedByApp
+        playbackState = .idle
+        if paused { systemController.resumeNowPlaying() }
     }
 
     func handleSystemEvent(_ event: ProximitySystemEvent, at receivedAt: Date = Date()) {
@@ -728,9 +729,10 @@ final class ProximityLockStore {
         }
         if method == .automatic {
             systemController.runEventScript(argument: "unlocked", rssi: latestRSSI)
-        } else if ProximityAutomaticUnlockPolicy.isEnabled(configuration: configuration) {
+        } else if lockedAutomatically, detector.state == .away || detector.state == .lost {
             systemController.runEventScript(argument: "intruded", rssi: latestRSSI)
         }
+        lockedAutomatically = false
         // Loss can already be in progress before the automatic lock timeout expires.
         if detector.state != .waiting,
            !isPresent || (method == .manual && !detector.hasFreshSignal(at: receivedAt)) {

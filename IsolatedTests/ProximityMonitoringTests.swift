@@ -84,6 +84,94 @@ struct ProximityMonitoringTests {
         case manual, automatic, macOS
     }
 
+    enum Playback: CaseIterable {
+        case playing, paused, disabled, pauseRejected
+    }
+
+    @Test(arguments: LockSource.allCases, Playback.allCases)
+    func manualUnlockRestoresOnlyPlaybackPausedByTheApp(source: LockSource, playback: Playback) throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let (store, bluetooth, system) = startMonitoringWithPassword(in: environment)
+        store.setConfigurationValue(\.pauseNowPlaying, to: playback != .disabled)
+        system.wasPlaying = playback != .paused
+        system.acceptsPause = playback != .pauseRejected
+        switch source {
+        case .manual: store.lockNow()
+        case .automatic: bluetooth.simulateSignalLoss(startingAt: environment.clock.now)
+        case .macOS: system.screenLocked = true
+        }
+        store.handleSystemEvent(.screenLocked)
+        store.handleSystemEvent(.screenLocked)
+        let shouldPause = source != .macOS && (playback == .playing || playback == .pauseRejected)
+        #expect(system.pauseCount == (shouldPause ? 1 : 0))
+        #expect(system.resumeCount == 0)
+
+        system.screenLocked = false
+        store.handleSystemEvent(.screenUnlocked)
+        store.handleSystemEvent(.screenUnlocked)
+        #expect(system.resumeCount == (source != .macOS && playback == .playing ? 1 : 0))
+    }
+
+    @Test func disablingPlaybackControlAfterPausingStillRestoresThisPlaybackOnce() async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let (store, _, system) = startMonitoringWithPassword(in: environment)
+        system.wasPlaying = true
+        store.lockNow()
+        try #require(system.pauseCount == 1)
+        store.setConfigurationValue(\.pauseNowPlaying, to: false)
+        store.handleSystemEvent(.screenUnlocked)
+        #expect(system.resumeCount == 0)
+
+        system.screenLocked = false
+        store.handleSystemEvent(.screenUnlocked)
+        store.handleSystemEvent(.screenUnlocked)
+        await waitUntil(timeout: .seconds(1)) { system.resumeCount > 0 }
+        #expect(system.resumeCount == 1)
+    }
+
+    @Test func latePlaybackCheckAfterLockFailureDoesNotPauseDuringASystemLock() throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let (store, _, system) = startMonitoringWithPassword(in: environment)
+        system.wasPlaying = true
+        system.delayPlaybackCheck = true
+        system.lockResponse = .rejected
+        store.lockNow()
+        try #require(system.lockFailures.count == 1)
+
+        system.screenLocked = true
+        store.handleSystemEvent(.screenLocked)
+        let complete = try #require(system.completePlaybackCheck)
+        complete()
+        #expect(system.pauseCount == 0)
+        system.screenLocked = false
+        store.handleSystemEvent(.screenUnlocked)
+        #expect(system.resumeCount == 0)
+    }
+
+    @Test func systemLockDuringRejectedRetriesDoesNotTakeOverPendingPlayback() throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let (store, bluetooth, system) = startMonitoringWithPassword(in: environment)
+        system.wasPlaying = true
+        system.delayPlaybackCheck = true
+        system.lockResponse = .rejected
+        bluetooth.simulateSignalLoss(startingAt: environment.clock.now)
+        try #require(system.lockRequests == 1)
+
+        system.screenLocked = true
+        store.handleSystemEvent(.screenLocked)
+        let complete = try #require(system.completePlaybackCheck)
+        complete()
+        system.screenLocked = false
+        store.handleSystemEvent(.screenUnlocked)
+        #expect(system.pauseCount == 0)
+        #expect(system.resumeCount == 0)
+        #expect(system.scriptEvents.isEmpty)
+    }
+
     @Test func automaticLockReportsSuccessOnceAfterTheSessionConfirmsIt() throws {
         let environment = try IsolatedTestEnvironment()
         defer { environment.close() }
@@ -103,6 +191,43 @@ struct ProximityMonitoringTests {
         store.handleSystemEvent(.screenLocked)
         #expect(system.notifiedReasons == [.lost])
         #expect(system.scriptEvents == ["lost:none"])
+    }
+
+    @Test func automaticUnlockWaitsForConfirmationBeforeResumingPlaybackAndRunningTheScript() async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let (store, bluetooth, system) = startMonitoringWithPassword(in: environment)
+        store.setConfigurationValue(\.approachAction, to: .unlock)
+        store.setConfigurationValue(\.turnOffDisplayOnLock, to: true)
+        system.wasPlaying = true
+        system.delayPlaybackCheck = true
+        system.lockResponse = .pending
+        let clock = environment.clock
+        bluetooth.sendReadings([-50, -50] + Array(repeating: -95, count: 12), startingAt: clock.now)
+        await clock.waitForSleep(number: 1)
+        system.lockResponse = .locked
+        clock.advance(by: 1)
+        await waitUntil(timeout: .seconds(1)) { system.screenLocked }
+        try #require(system.lockRequests == 2)
+        store.handleSystemEvent(.screenLocked)
+        let complete = try #require(system.completePlaybackCheck)
+        complete()
+        #expect(system.pauseCount == 1)
+        #expect(system.displaySleepRequests == 1)
+        store.handleSystemEvent(.displaySleep)
+        store.handleSystemEvent(.displayWake)
+        bluetooth.sendReadings([-50, -50], startingAt: clock.now.addingTimeInterval(15))
+        await waitUntil(timeout: .seconds(2)) { !system.enteredPasswords.isEmpty }
+        try #require(system.enteredPasswords == ["test"])
+        store.handleSystemEvent(.screenUnlocked)
+        #expect(system.scriptEvents == ["away:-95"])
+        #expect(system.resumeCount == 0)
+
+        system.screenLocked = false
+        store.handleSystemEvent(.screenUnlocked)
+        store.handleSystemEvent(.screenUnlocked)
+        #expect(system.scriptEvents == ["away:-95", "unlocked:-50"])
+        #expect(system.resumeCount == 1)
     }
 
     @Test(arguments: LockSource.allCases)
@@ -141,7 +266,9 @@ struct ProximityMonitoringTests {
         #expect(system.lockRequests == 1)
         #expect(system.lockFailures.count == 1)
         #expect(system.notifiedReasons.isEmpty)
+        #expect(system.scriptEvents.isEmpty)
         #expect(system.displaySleepRequests == 0)
+        #expect(system.pauseCount == 1)
         await waitUntil(timeout: .seconds(2)) { system.resumeCount > 0 }
         #expect(system.resumeCount == 1)
     }
@@ -175,6 +302,7 @@ struct ProximityMonitoringTests {
         let (store, bluetooth, system) = startMonitoringWithPassword(in: environment)
         let clock = environment.clock
         system.lockResponse = .rejected
+        system.wasPlaying = true
         bluetooth.simulateSignalLoss(startingAt: clock.now)
         try #require(system.lockRequests == 1)
         await clock.waitForSleep(number: 1)
@@ -188,6 +316,14 @@ struct ProximityMonitoringTests {
         #expect(system.lockRequests == 2)
         #expect(system.notifiedReasons.isEmpty)
         #expect(system.scriptEvents.isEmpty)
+        #expect(system.pauseCount == 1)
+        #expect(system.resumeCount == (response == .rejected ? 1 : 0))
+        if response == .locked {
+            system.screenLocked = false
+            store.handleSystemEvent(.screenUnlocked)
+            #expect(system.scriptEvents.isEmpty)
+            #expect(system.resumeCount == 1)
+        }
     }
 
     @Test(arguments: [FakeProximitySystemController.LockResponse.pending, .rejected])
@@ -206,6 +342,7 @@ struct ProximityMonitoringTests {
 
         for attempt in 1...2 {
             try #require(system.lockFailures.isEmpty)
+            #expect(system.resumeCount == 0)
             await clock.waitForSleep(number: attempt)
             clock.advance(by: 0.9)
             await Task.yield()
@@ -221,6 +358,7 @@ struct ProximityMonitoringTests {
         }
         await waitUntil(timeout: .seconds(1)) { !system.lockFailures.isEmpty }
         await waitUntil(timeout: .seconds(2)) { system.resumeCount > 0 }
+        #expect(system.pauseCount == 1)
         #expect(system.resumeCount == 1)
         clock.advance(by: 60)
         bluetooth.send(.tick(clock.now.addingTimeInterval(120)))
@@ -719,6 +857,10 @@ struct ProximityMonitoringTests {
         store.handleSystemEvent(.screenLocked)
         system.screenLocked = false
         store.handleSystemEvent(.screenUnlocked)
+        store.handleSystemEvent(.screenUnlocked)
+        #expect(system.scriptEvents == (reason == .away
+            ? ["away:-95", "intruded:-95"]
+            : ["lost:none", "intruded:none"]))
         #expect(store.statusText == "等待设备")
         #expect(system.lockNotification == nil)
 
@@ -732,6 +874,37 @@ struct ProximityMonitoringTests {
         bluetooth.sendReadings(Array(repeating: -95, count: 12), startingAt: start.addingTimeInterval(135))
         #expect(system.lockRequests == 2)
         #expect(system.lockNotification == .away)
+    }
+
+    @Test func losingAnotherDeviceDoesNotReportAnUnlockForThePreviousDevice() throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let (store, bluetooth, system) = try lockWithoutDeparture(.automatic, in: environment)
+        store.handleSettings(.select(.init(id: UUID(), reportedName: "手表")))
+        bluetooth.simulateSignalLoss(startingAt: environment.clock.now.addingTimeInterval(65))
+
+        system.screenLocked = false
+        store.handleSystemEvent(.screenUnlocked)
+        #expect(system.scriptEvents == ["lost:none"])
+    }
+
+    @Test(arguments: LockSource.allCases)
+    func manualUnlockSkipsIntrudedAfterReturnOrWithoutAutomaticLock(source: LockSource) throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let (store, bluetooth, system) = try lockWithoutDeparture(source, in: environment)
+        let start = environment.clock.now
+        if source == .automatic {
+            bluetooth.sendReadings([-50, -50], startingAt: start.addingTimeInterval(65))
+            try #require(store.isPresent)
+        } else {
+            bluetooth.send(.tick(start.addingTimeInterval(62)))
+            try #require(!store.isPresent)
+        }
+
+        system.screenLocked = false
+        store.handleSystemEvent(.screenUnlocked, at: start.addingTimeInterval(67))
+        #expect(system.scriptEvents == (source == .automatic ? ["lost:none"] : []))
     }
 
     @Test(arguments: [LockSource.manual, .macOS])

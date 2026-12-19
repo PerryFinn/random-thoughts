@@ -59,6 +59,10 @@ final class FakeProximitySystemController: ProximitySystemControlling {
     var enteredPasswords: [String] = []
     var accessibilityPermissionRequests = 0
     var wasPlaying = false
+    var acceptsPause = true
+    var delayPlaybackCheck = false
+    var completePlaybackCheck: (() -> Void)?
+    var pauseCount = 0
     var resumeCount = 0
     var powerWarnings = 0
     var passwordPrompts = 0
@@ -92,8 +96,16 @@ final class FakeProximitySystemController: ProximitySystemControlling {
     func wakeDisplay() { wakeRequests += 1 }
     func sendEscapeKey() {}
     func enterPassword(_ password: String) { enteredPasswords.append(password) }
-    func pauseNowPlaying(completion: @escaping (Bool) -> Void) {
-        Task { @MainActor [wasPlaying] in completion(wasPlaying) }
+    func checkNowPlaying(completion: @escaping (Bool) -> Void) {
+        if delayPlaybackCheck {
+            completePlaybackCheck = { [wasPlaying] in completion(wasPlaying) }
+        } else {
+            completion(wasPlaying)
+        }
+    }
+    func pauseNowPlaying() -> Bool {
+        pauseCount += 1
+        return acceptsPause
     }
     func resumeNowPlaying() { resumeCount += 1 }
 

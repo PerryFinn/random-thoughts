@@ -191,13 +191,12 @@ final class ProximitySystemController: NSObject, ProximitySystemControlling {
         postKey(code: 52, isDown: false)
     }
 
-    func pauseNowPlaying(completion: @escaping (Bool) -> Void) {
-        RTGetNowPlayingApplicationIsPlaying(.main) { isPlaying in
-            if isPlaying {
-                _ = RTSendMediaCommand(RTMediaCommandPause)
-            }
-            completion(isPlaying)
-        }
+    func checkNowPlaying(completion: @escaping (Bool) -> Void) {
+        RTGetNowPlayingApplicationIsPlaying(.main) { completion($0) }
+    }
+
+    func pauseNowPlaying() -> Bool {
+        RTSendMediaCommand(RTMediaCommandPause)
     }
 
     func resumeNowPlaying() {

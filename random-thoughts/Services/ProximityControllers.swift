@@ -30,7 +30,8 @@ protocol ProximitySystemControlling: AnyObject {
     func wakeDisplay()
     func sendEscapeKey()
     func enterPassword(_ password: String)
-    func pauseNowPlaying(completion: @escaping (Bool) -> Void)
+    func checkNowPlaying(completion: @escaping (Bool) -> Void)
+    func pauseNowPlaying() -> Bool
     func resumeNowPlaying()
     func runEventScript(argument: String, rssi: Int?)
     func openApplicationScriptsFolder()

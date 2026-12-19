@@ -744,7 +744,7 @@ struct ProximityLockTests {
         store.handleSystemEvent(.screenLocked)
         system.screenLocked = false
         store.handleSystemEvent(.screenUnlocked)
-        #expect(system.scriptEvents.last == "intruded:-50")
+        #expect(system.scriptEvents == ["away:-90", "unlocked:-50"])
     }
 
     @Test @MainActor func warnsOnceWhenBluetoothPowersOffWithoutPromptingForAPassword() throws {
