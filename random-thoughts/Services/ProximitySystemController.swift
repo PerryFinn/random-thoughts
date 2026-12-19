@@ -130,22 +130,14 @@ final class ProximitySystemController: NSObject, ProximitySystemControlling {
         }
     }
 
-    func lockScreen(useScreensaver: Bool, turnOffDisplay: Bool) throws {
-        if useScreensaver {
-            let url = URL(
-                fileURLWithPath: "/System/Library/CoreServices/ScreenSaverEngine.app"
-            )
-            NSWorkspace.shared.open(url)
-            return
-        }
-
+    func lockScreen() throws {
         if RTLockScreenImmediate() != 0 {
             throw ProximitySystemError.lockFailed
         }
+    }
 
-        if turnOffDisplay {
-            RTSleepDisplay()
-        }
+    func sleepDisplay() {
+        RTSleepDisplay()
     }
 
     func wakeDisplay() {
@@ -280,9 +272,17 @@ final class ProximitySystemController: NSObject, ProximitySystemControlling {
     }
 
     func presentBluetoothPowerWarning() {
+        presentWarning(title: "蓝牙已关闭", message: "请打开蓝牙，以继续使用自动锁定和解锁功能。")
+    }
+
+    func presentLockFailure(_ message: String) {
+        presentWarning(title: "锁屏失败", message: message)
+    }
+
+    private func presentWarning(title: String, message: String) {
         let alert = NSAlert()
-        alert.messageText = "蓝牙已关闭"
-        alert.informativeText = "请打开蓝牙，以继续使用自动锁定和解锁功能。"
+        alert.messageText = title
+        alert.informativeText = message
         alert.alertStyle = .warning
         alert.addButton(withTitle: "好")
         NSApplication.shared.activate(ignoringOtherApps: true)

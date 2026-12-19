@@ -36,11 +36,17 @@ final class FakeBluetoothController: ProximityBluetoothControlling {
 
 @MainActor
 final class FakeProximitySystemController: ProximitySystemControlling {
+    enum LockResponse { case locked, pending, rejected }
+    private enum LockError: Error { case rejected }
+
     var screenLocked = false
     var password: String?
     var accessibilityTrusted = true
     var launchAtLoginRequested = false
     var lockRequests = 0
+    var lockResponse = LockResponse.locked
+    var lockFailures: [String] = []
+    var displaySleepRequests = 0
     var wakeRequests = 0
     var notifiedReasons: [ProximityPresenceReason] = []
     var lockNotification: ProximityPresenceReason?
@@ -67,15 +73,23 @@ final class FakeProximitySystemController: ProximitySystemControlling {
     func fetchPassword() throws -> String? { password }
     func deletePassword() throws { password = nil }
 
-    func lockScreen(useScreensaver: Bool, turnOffDisplay: Bool) throws {
+    func lockScreen() throws {
         lockRequests += 1
-        screenLocked = true
+        switch lockResponse {
+        case .locked: screenLocked = true
+        case .pending: break
+        case .rejected: throw LockError.rejected
+        }
     }
 
+    func presentLockFailure(_ message: String) { lockFailures.append(message) }
+    func sleepDisplay() { displaySleepRequests += 1 }
     func wakeDisplay() { wakeRequests += 1 }
     func sendEscapeKey() {}
     func enterPassword(_ password: String) { enteredPasswords.append(password) }
-    func pauseNowPlaying(completion: @escaping (Bool) -> Void) { completion(wasPlaying) }
+    func pauseNowPlaying(completion: @escaping (Bool) -> Void) {
+        Task { @MainActor [wasPlaying] in completion(wasPlaying) }
+    }
     func resumeNowPlaying() { resumeCount += 1 }
 
     func runEventScript(argument: String, rssi: Int?) {

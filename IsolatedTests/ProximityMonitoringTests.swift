@@ -84,6 +84,201 @@ struct ProximityMonitoringTests {
         case manual, automatic, macOS
     }
 
+    @Test func automaticLockReportsSuccessOnceAfterTheSessionConfirmsIt() throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let (store, bluetooth, system) = startMonitoringWithPassword(in: environment)
+        system.lockResponse = .pending
+        let start = environment.clock.now
+        bluetooth.sendReadings([-50, -50], startingAt: start)
+        bluetooth.send(.tick(start.addingTimeInterval(61)))
+        try #require(system.lockRequests == 1)
+        #expect(system.notifiedReasons.isEmpty)
+        #expect(system.scriptEvents.isEmpty)
+
+        store.handleSystemEvent(.screenLocked)
+        #expect(system.notifiedReasons.isEmpty)
+        #expect(system.scriptEvents.isEmpty)
+
+        system.screenLocked = true
+        store.handleSystemEvent(.screenLocked)
+        store.handleSystemEvent(.screenLocked)
+        #expect(system.notifiedReasons == [.lost])
+        #expect(system.scriptEvents == ["lost:none"])
+    }
+
+    @Test(arguments: LockSource.allCases)
+    func onlyConfirmedAppLocksTurnOffTheDisplayWhenEnabled(source: LockSource) throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let (store, bluetooth, system) = startMonitoringWithPassword(in: environment)
+        system.lockResponse = .pending
+        store.setConfigurationValue(\.turnOffDisplayOnLock, to: true)
+        switch source {
+        case .manual: store.handleSettings(.lockNow)
+        case .automatic:
+            bluetooth.sendReadings([-50, -50] + Array(repeating: -95, count: 12), startingAt: environment.clock.now)
+        case .macOS: break
+        }
+        #expect(system.lockRequests == (source == .macOS ? 0 : 1))
+        #expect(system.displaySleepRequests == 0)
+
+        system.screenLocked = true
+        store.handleSystemEvent(.screenLocked)
+        store.handleSystemEvent(.screenLocked)
+        #expect(system.displaySleepRequests == (source == .macOS ? 0 : 1))
+        #expect(system.notifiedReasons == (source == .automatic ? [.away] : []))
+    }
+
+    @Test func rejectedManualLockImmediatelyWarnsWithoutWaitingForSettings() async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let system = FakeProximitySystemController()
+        let store = ProximityLockStore(defaults: environment.defaults, systemController: system)
+        system.lockResponse = .rejected
+        system.wasPlaying = true
+
+        store.lockNow()
+
+        #expect(system.lockRequests == 1)
+        #expect(system.lockFailures.count == 1)
+        #expect(system.notifiedReasons.isEmpty)
+        #expect(system.displaySleepRequests == 0)
+        await waitUntil(timeout: .seconds(2)) { system.resumeCount > 0 }
+        #expect(system.resumeCount == 1)
+    }
+
+    @Test func unconfirmedManualLockWarnsOnceWithoutRetryingOrClaimingALaterLock() async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let (store, _, system) = startMonitoringWithPassword(in: environment)
+        system.lockResponse = .pending
+        store.setConfigurationValue(\.turnOffDisplayOnLock, to: true)
+        store.handleSettings(.lockNow)
+        store.lockNow()
+        #expect(system.lockFailures.isEmpty)
+        await environment.clock.waitForSleep(number: 1)
+        environment.clock.advance(by: 1)
+        await waitUntil(timeout: .seconds(1)) { !system.lockFailures.isEmpty }
+        #expect(system.lockFailures.count == 1)
+        #expect(system.lockRequests == 1)
+
+        system.screenLocked = true
+        store.handleSystemEvent(.screenLocked)
+        #expect(system.displaySleepRequests == 0)
+    }
+
+    @Test(arguments: [FakeProximitySystemController.LockResponse.pending, .rejected])
+    func automaticLockTriesAtOneSecondIntervalsAndWarnsOnceAfterThreeFailures(
+        response: FakeProximitySystemController.LockResponse
+    ) async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let (store, bluetooth, system) = startMonitoringWithPassword(in: environment)
+        let clock = environment.clock
+        system.lockResponse = response
+        system.wasPlaying = true
+        store.setConfigurationValue(\.turnOffDisplayOnLock, to: true)
+        bluetooth.sendReadings([-50, -50], startingAt: clock.now)
+        bluetooth.send(.tick(clock.now.addingTimeInterval(61)))
+        try #require(system.lockRequests == 1)
+
+        for attempt in 1...2 {
+            try #require(system.lockFailures.isEmpty)
+            await clock.waitForSleep(number: attempt)
+            clock.advance(by: 0.9)
+            await Task.yield()
+            #expect(system.lockRequests == attempt)
+            clock.advance(by: 0.1)
+            await waitUntil(timeout: .seconds(1)) { system.lockRequests > attempt || !system.lockFailures.isEmpty }
+            try #require(system.lockRequests == attempt + 1)
+        }
+        if response == .pending {
+            #expect(system.lockFailures.isEmpty)
+            await clock.waitForSleep(number: 3)
+            clock.advance(by: 1)
+        }
+        await waitUntil(timeout: .seconds(1)) { !system.lockFailures.isEmpty }
+        await waitUntil(timeout: .seconds(2)) { system.resumeCount > 0 }
+        #expect(system.resumeCount == 1)
+        clock.advance(by: 60)
+        bluetooth.send(.tick(clock.now.addingTimeInterval(120)))
+        system.screenLocked = true
+        store.handleSystemEvent(.screenLocked)
+        #expect(system.lockRequests == 3)
+        #expect(system.lockFailures.count == 1)
+        #expect(system.displaySleepRequests == 0)
+        #expect(system.notifiedReasons.isEmpty)
+        #expect(system.scriptEvents.isEmpty)
+    }
+
+    @Test func delayedLockConfirmationStopsRetriesEvenWithoutASystemNotification() async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let (store, bluetooth, system) = startMonitoringWithPassword(in: environment)
+        let clock = environment.clock
+        system.lockResponse = .pending
+        bluetooth.sendReadings([-50, -50] + Array(repeating: -95, count: 12), startingAt: clock.now)
+        try #require(system.lockRequests == 1)
+        await clock.waitForSleep(number: 1)
+        clock.advance(by: 1)
+        await clock.waitForSleep(number: 2)
+        try #require(system.lockRequests == 2)
+        #expect(system.notifiedReasons.isEmpty)
+
+        system.screenLocked = true
+        clock.advance(by: 1)
+        await waitUntil(timeout: .seconds(1)) { !system.notifiedReasons.isEmpty }
+        #expect(system.notifiedReasons == [.away])
+        store.handleSystemEvent(.screenLocked)
+        #expect(system.lockRequests == 2)
+        #expect(system.notifiedReasons == [.away])
+        #expect(system.scriptEvents == ["away:-95"])
+        #expect(system.lockFailures.isEmpty)
+        #expect(system.displaySleepRequests == 0)
+    }
+
+    enum LockChange: CaseIterable {
+        case returned, signalRecovered, disabled, stopped, switched, bluetoothOff, sleeping, longerTimeout
+    }
+
+    @Test(arguments: LockChange.allCases)
+    func losingALockConditionCancelsRetriesAndDiscardsTheOldRequest(change: LockChange) async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let (store, bluetooth, system) = startMonitoringWithPassword(in: environment)
+        let start = environment.clock.now
+        system.lockResponse = .pending
+        bluetooth.sendReadings([-50, -50], startingAt: start)
+        if change == .returned {
+            bluetooth.sendReadings(Array(repeating: -95, count: 12), startingAt: start.addingTimeInterval(2))
+        } else {
+            bluetooth.send(.tick(start.addingTimeInterval(61)))
+        }
+        try #require(system.lockRequests == 1)
+        await environment.clock.waitForSleep(number: 1)
+        switch change {
+        case .returned: bluetooth.sendReadings([-50, -50], startingAt: start.addingTimeInterval(15))
+        case .signalRecovered: bluetooth.sendReadings([-70, -70], startingAt: start.addingTimeInterval(62))
+        case .disabled:
+            store.setConfigurationValue(\.automaticLockEnabled, to: false)
+            store.setConfigurationValue(\.automaticLockEnabled, to: true)
+        case .stopped: store.handleSettings(.stopMonitoring)
+        case .switched: store.handleSettings(.select(.init(id: UUID(), reportedName: "手表")))
+        case .bluetoothOff: bluetooth.send(.state(.poweredOff))
+        case .sleeping: store.handleSystemEvent(.systemSleep)
+        case .longerTimeout: store.setConfigurationValue(\.signalTimeout, to: 120)
+        }
+        environment.clock.advance(by: 1)
+        await waitUntil(timeout: .milliseconds(100)) { system.lockRequests > 1 || !system.lockFailures.isEmpty }
+        #expect(system.lockRequests == 1)
+        #expect(system.lockFailures.isEmpty)
+        system.screenLocked = true
+        store.handleSystemEvent(.screenLocked)
+        #expect(system.notifiedReasons.isEmpty)
+        #expect(system.scriptEvents.isEmpty)
+    }
+
     @Test(arguments: [LockSource.manual, .macOS])
     func stayingNearbyThroughRepeatedWakesDoesNotEnterThePassword(source: LockSource) async throws {
         let environment = try IsolatedTestEnvironment()
@@ -483,7 +678,8 @@ struct ProximityMonitoringTests {
         system.password = "test"
         let bluetooth = FakeBluetoothController()
         let store = ProximityLockStore(
-            defaults: environment.defaults, bluetoothController: bluetooth, systemController: system
+            defaults: environment.defaults, bluetoothController: bluetooth, systemController: system,
+            sleep: environment.clock.sleep
         )
         store.start()
         bluetooth.send(.state(.poweredOn))

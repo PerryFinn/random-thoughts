@@ -740,7 +740,9 @@ struct ProximityLockTests {
         await waitUntil(timeout: .seconds(2)) { system.resumeCount == 1 }
         #expect(system.scriptEvents == ["away:-90", "unlocked:-50"])
         #expect(system.resumeCount == 1)
+        system.screenLocked = true
         store.handleSystemEvent(.screenLocked)
+        system.screenLocked = false
         store.handleSystemEvent(.screenUnlocked)
         #expect(system.scriptEvents.last == "intruded:-50")
     }

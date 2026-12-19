@@ -24,7 +24,9 @@ protocol ProximitySystemControlling: AnyObject {
     func storePassword(_ password: String) throws
     func fetchPassword() throws -> String?
     func deletePassword() throws
-    func lockScreen(useScreensaver: Bool, turnOffDisplay: Bool) throws
+    func lockScreen() throws
+    func presentLockFailure(_ message: String)
+    func sleepDisplay()
     func wakeDisplay()
     func sendEscapeKey()
     func enterPassword(_ password: String)

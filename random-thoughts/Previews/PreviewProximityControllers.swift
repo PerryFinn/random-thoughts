@@ -38,7 +38,9 @@ final class PreviewProximitySystem: ProximitySystemControlling {
     func fetchPassword() -> String? { containsPassword ? "preview" : nil }
     func deletePassword() { containsPassword = false }
     func setLaunchAtLogin(_ enabled: Bool) { isLaunchAtLoginRequested = enabled }
-    func lockScreen(useScreensaver: Bool, turnOffDisplay: Bool) {}
+    func lockScreen() {}
+    func presentLockFailure(_ message: String) {}
+    func sleepDisplay() {}
     func wakeDisplay() {}
     func sendEscapeKey() {}
     func enterPassword(_ password: String) {}

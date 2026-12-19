@@ -31,6 +31,7 @@ final class ProximityLockStore {
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let makeSystemController: () -> ProximitySystemControlling
+    @ObservationIgnored private let sleep: @MainActor @Sendable (TimeInterval) async throws -> Void
     @ObservationIgnored private lazy var systemController = makeSystemController()
     @ObservationIgnored private let ownsBluetoothController: Bool
     @ObservationIgnored private var bluetoothController: ProximityBluetoothControlling?
@@ -46,9 +47,16 @@ final class ProximityLockStore {
     @ObservationIgnored private var systemSleeping = false
     @ObservationIgnored private var inScreensaver = false
     @ObservationIgnored private var nowPlayingWasPlaying = false
+    @ObservationIgnored private var pendingLock: PendingLock?
     @ObservationIgnored private var unlockCycle = ProximityScreenUnlockPolicy()
     @ObservationIgnored private var unlockConfirmationTask: Task<Void, Never>?
     @ObservationIgnored private var playbackResumeTask: Task<Void, Never>?
+
+    private struct PendingLock {
+        let reason: ProximityPresenceReason?
+        let rssi: Int?
+        var confirmationTask: Task<Void, Never>?
+    }
 
     private enum Keys {
         static let configuration = "proximity.configuration.v2"
@@ -60,11 +68,15 @@ final class ProximityLockStore {
     init(
         defaults: UserDefaults = .standard,
         bluetoothController: ProximityBluetoothControlling? = nil,
-        systemController: @autoclosure @escaping () -> ProximitySystemControlling
+        systemController: @autoclosure @escaping () -> ProximitySystemControlling,
+        sleep: @escaping @MainActor @Sendable (TimeInterval) async throws -> Void = {
+            try await Task.sleep(for: .seconds($0))
+        }
     ) {
         self.defaults = defaults
         self.bluetoothController = bluetoothController
         makeSystemController = systemController
+        self.sleep = sleep
         ownsBluetoothController = bluetoothController == nil
         deviceAliases = defaults.dictionary(forKey: Keys.deviceAliases) as? [String: String] ?? [:]
 
@@ -221,6 +233,11 @@ final class ProximityLockStore {
             cancelPendingApproachActions()
         }
         configuration = updated
+        if !updated.automaticLockEnabled
+            || (pendingLock?.reason == .lost && updated.signalTimeout > oldConfiguration.signalTimeout)
+            || (pendingLock?.reason == .away && updated.lockDelay > oldConfiguration.lockDelay) {
+            cancelAutomaticLock()
+        }
         saveConfiguration()
         if started, configuration.selectedDeviceID != nil, bluetoothController == nil {
             prepareBluetooth()
@@ -308,7 +325,6 @@ final class ProximityLockStore {
         guard !systemController.isScreenLocked else { return }
         observeSystemEvents()
         cancelPendingUnlock()
-        pauseNowPlayingIfNeeded()
         performLock(reason: nil)
     }
 
@@ -366,6 +382,7 @@ final class ProximityLockStore {
     }
 
     private func resetMonitoringState() {
+        cancelAutomaticLock()
         cancelPendingApproachActions()
         detector = ProximityPresenceDetector()
         latestRSSI = nil
@@ -456,6 +473,7 @@ final class ProximityLockStore {
         from previousState: ProximityPresenceDetector.State
     ) {
         if reason == .close {
+            cancelAutomaticLock()
             if configuration.automaticLockEnabled {
                 systemController.removeLockNotification()
             }
@@ -476,31 +494,92 @@ final class ProximityLockStore {
         }
 
         cancelPendingApproachActions()
-        if configuration.automaticLockEnabled, !systemController.isScreenLocked {
-            pauseNowPlayingIfNeeded()
+        if canAutomaticallyLock(for: reason), !systemController.isScreenLocked {
             performLock(reason: reason)
         }
     }
 
+    private func canAutomaticallyLock(for reason: ProximityPresenceReason) -> Bool {
+        guard configuration.automaticLockEnabled, configuration.selectedDeviceID != nil,
+              bluetoothState == .poweredOn, !systemSleeping else { return false }
+        switch reason {
+        case .away:
+            guard let latestRSSI else { return false }
+            return detector.state == .away && latestRSSI < configuration.lockRSSI
+        case .lost:
+            return detector.state == .lost && latestRSSI == nil
+        case .close:
+            return false
+        }
+    }
+
+    private func cancelAutomaticLock() {
+        guard pendingLock?.reason != nil else { return }
+        finishUnconfirmedLock()
+    }
+
     private func performLock(reason: ProximityPresenceReason?) {
+        guard pendingLock == nil else { return }
+        pendingLock = PendingLock(reason: reason, rssi: latestRSSI)
+        pauseNowPlayingIfNeeded()
+        requestLock(retriesRemaining: reason == nil ? 0 : 2)
+    }
+
+    private func requestLock(retriesRemaining: Int) {
         do {
-            try systemController.lockScreen(
-                useScreensaver: configuration.useScreensaverToLock,
-                turnOffDisplay: configuration.turnOffDisplayOnLock
-            )
-            lastError = nil
-            if let reason {
-                systemController.notifyLocked(reason: reason)
-                systemController.runEventScript(
-                    argument: reason.rawValue,
-                    rssi: latestRSSI
-                )
-            }
+            try systemController.lockScreen()
             AppTelemetry.proximity.info("Screen lock requested")
         } catch {
-            lastError = error.localizedDescription
+            if retriesRemaining == 0 {
+                finishUnconfirmedLock(failure: error.localizedDescription)
+                return
+            }
+        }
+        if systemController.isScreenLocked {
+            screenDidLock()
+            return
+        }
+        pendingLock?.confirmationTask = Task { @MainActor [weak self, sleep] in
+            do { try await sleep(1) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            if self.systemController.isScreenLocked {
+                self.screenDidLock()
+            } else if let reason = self.pendingLock?.reason, !self.canAutomaticallyLock(for: reason) {
+                self.cancelAutomaticLock()
+            } else if retriesRemaining > 0 {
+                self.requestLock(retriesRemaining: retriesRemaining - 1)
+            } else {
+                self.finishUnconfirmedLock(failure: "macOS 未确认锁定，请手动锁屏。")
+            }
+        }
+    }
+
+    private func finishUnconfirmedLock(failure: String? = nil) {
+        pendingLock?.confirmationTask?.cancel()
+        pendingLock = nil
+        resumeNowPlayingIfNeeded()
+        if let failure {
+            systemController.presentLockFailure(failure)
             AppTelemetry.proximity.error("Screen lock failed")
         }
+    }
+
+    private func screenDidLock() {
+        unlockConfirmationTask?.cancel()
+        unlockConfirmationTask = nil
+        playbackResumeTask?.cancel()
+        unlockCycle.screenDidLock()
+        guard let lock = pendingLock else { return }
+        lock.confirmationTask?.cancel()
+        pendingLock = nil
+        if configuration.turnOffDisplayOnLock {
+            systemController.sleepDisplay()
+        }
+        if let reason = lock.reason {
+            systemController.notifyLocked(reason: reason)
+            systemController.runEventScript(argument: reason.rawValue, rssi: lock.rssi)
+        }
+        AppTelemetry.proximity.info("Screen lock confirmed")
     }
 
     private func tryUnlockScreen(for deviceID: UUID) {
@@ -547,15 +626,23 @@ final class ProximityLockStore {
     private func pauseNowPlayingIfNeeded() {
         guard configuration.pauseNowPlaying else { return }
         systemController.pauseNowPlaying { [weak self] wasPlaying in
-            self?.nowPlayingWasPlaying = wasPlaying
+            guard let self, wasPlaying else { return }
+            self.nowPlayingWasPlaying = true
+            // A rejected lock can finish before the media callback arrives.
+            if self.pendingLock == nil, !self.systemController.isScreenLocked {
+                self.resumeNowPlayingIfNeeded()
+            }
         }
     }
 
     private func resumeNowPlayingIfNeeded() {
         guard configuration.pauseNowPlaying, nowPlayingWasPlaying else { return }
+        playbackResumeTask?.cancel()
         playbackResumeTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(500))
-            guard let self, !Task.isCancelled, !self.systemController.isScreenLocked else { return }
+            guard let self, !Task.isCancelled, self.pendingLock == nil, !self.systemController.isScreenLocked else {
+                return
+            }
             self.systemController.resumeNowPlaying()
             self.nowPlayingWasPlaying = false
         }
@@ -576,6 +663,7 @@ final class ProximityLockStore {
             }
 
         case .systemSleep:
+            cancelAutomaticLock()
             cancelPendingApproachActions()
             systemSleeping = true
 
@@ -587,10 +675,7 @@ final class ProximityLockStore {
             }
 
         case .screenLocked:
-            unlockConfirmationTask?.cancel()
-            unlockConfirmationTask = nil
-            playbackResumeTask?.cancel()
-            unlockCycle.screenDidLock()
+            if systemController.isScreenLocked { screenDidLock() }
 
         case .screenUnlocked:
             cancelPendingUnlock()

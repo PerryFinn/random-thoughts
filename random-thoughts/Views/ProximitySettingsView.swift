@@ -144,11 +144,8 @@ struct ProximitySettingsView: View {
             .pointerStyle(store.configuration.selectedDeviceID == nil ? .default : .link)
             Toggle("锁定期间暂停“正在播放”", isOn: valueBinding(\.pauseNowPlaying))
                 .pointerStyle(.link)
-            Toggle("使用屏幕保护程序锁定", isOn: valueBinding(\.useScreensaverToLock))
-                .pointerStyle(.link)
             Toggle("锁定后立即关闭显示器", isOn: valueBinding(\.turnOffDisplayOnLock))
-                .disabled(store.configuration.useScreensaverToLock)
-                .pointerStyle(store.configuration.useScreensaverToLock ? .default : .link)
+                .pointerStyle(.link)
             Toggle("被动模式", isOn: valueBinding(\.passiveMode))
                 .pointerStyle(.link)
         } header: {

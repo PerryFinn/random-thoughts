@@ -40,7 +40,6 @@ struct ProximityConfiguration: Codable, Equatable, Sendable {
     var minimumScanRSSI: Int
     var passiveMode: Bool
     var pauseNowPlaying: Bool
-    var useScreensaverToLock: Bool
     var turnOffDisplayOnLock: Bool
 
     static let `default` = ProximityConfiguration(
@@ -54,7 +53,6 @@ struct ProximityConfiguration: Codable, Equatable, Sendable {
         minimumScanRSSI: -70,
         passiveMode: false,
         pauseNowPlaying: true,
-        useScreensaverToLock: false,
         turnOffDisplayOnLock: false
     )
 }
