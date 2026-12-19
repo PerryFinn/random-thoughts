@@ -163,6 +163,56 @@ struct SettingsLayoutTests {
     }
 
     @Test(arguments: [1, 2])
+    func offscreenScoreQueriesReuseCellsWithoutScrolling(lastRowChannelCount: Int) async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let store = try await makeScrollTestStore(
+            in: environment, modelCount: 40, lastRowChannelCount: lastRowChannelCount
+        )
+        let window = makeWindow(hosting: IntelligenceSettingsView(store: store))
+        defer { window.contentView = nil }
+        let host = try #require(window.contentView)
+        let table = try #require(firstSubview(of: NSTableView.self, in: host))
+        let last = table.numberOfRows - 1
+        let visible = table.visibleRect
+        try #require(!visible.intersects(table.rect(ofRow: last)))
+
+        // Accessibility clients can query a score repeatedly while it is offscreen.
+        let axCell = try #require(table.accessibilityCell(forColumn: 1, row: last) as? NSObject)
+        let cell = try #require(table.view(atColumn: 1, row: last, makeIfNecessary: true))
+        let boxes = accessibleElements(with: .checkBox, in: cell)
+        #expect(boxes.count == lastRowChannelCount)
+        let box = try #require(boxes.first)
+        let readLabel: (() -> String?)? = box.accessibilityLabel
+        #expect(readLabel?()?.contains("model-39") == true)
+        #expect(axCell.isEqual(box.accessibilityParent()))
+        let frame = window.convertToScreen(table.convert(table.frameOfCell(atColumn: 1, row: last), to: nil))
+        #expect(boxes.allSatisfy { frame.intersects($0.accessibilityFrame()) })
+        #expect(table.view(atColumn: 1, row: last, makeIfNecessary: true) === cell)
+        #expect(table.rowView(atRow: last, makeIfNecessary: false) == nil)
+
+        let press: (() -> Bool)? = box.accessibilityPerformPress
+        #expect(press?() == true)
+        #expect(store.selectedPointIDs.contains("39-0"))
+        host.layoutSubtreeIfNeeded()
+        let name = try #require(table.view(atColumn: 0, row: last, makeIfNecessary: true) as? NSTableCellView)
+        #expect(name.textField?.stringValue == "model-39")
+        let previous = try #require(table.view(atColumn: 1, row: last, makeIfNecessary: true))
+        #expect(firstSubview(of: NSButton.self, in: previous)?.state == .on)
+        store.selectTopPoints()
+        host.layoutSubtreeIfNeeded()
+        let updated = try #require(table.view(atColumn: 1, row: last, makeIfNecessary: true))
+        #expect(firstSubview(of: NSButton.self, in: updated)?.isEnabled == false)
+        #expect(table.visibleRect == visible)
+
+        table.scrollRowToVisible(last)
+        host.layoutSubtreeIfNeeded()
+        let shown = try #require(table.view(atColumn: 1, row: last, makeIfNecessary: false))
+        #expect(table.view(atColumn: 1, row: last, makeIfNecessary: true) === shown)
+        #expect(firstSubview(of: NSButton.self, in: shown)?.isEnabled == false)
+    }
+
+    @Test(arguments: [1, 2])
     func modelTableScrollerAdvancesNearTheBottom(lastRowChannelCount: Int) async throws {
         let environment = try IsolatedTestEnvironment()
         defer { environment.close() }

@@ -35,6 +35,41 @@ struct ModelEffortTable: View {
     }
 }
 
+private final class ScoreTable: NSTableView {
+    // AppKit prepares an entire temporary row for each offscreen accessibility query.
+    // Keep only the last requested cell and its accessibility parent (weak on NSControl).
+    private var lastQuery: (row: Int, column: Int, frame: NSRect, cell: NSView, parent: Any?)?
+
+    func invalidateOffscreenCell() { lastQuery = nil }
+
+    override func view(atColumn column: Int, row: Int, makeIfNecessary create: Bool) -> NSView? {
+        if let cell = super.view(atColumn: column, row: row, makeIfNecessary: false) { return cell }
+        guard create else { return nil }
+        guard let window, tableColumns.indices.contains(column), !visibleRect.intersects(rect(ofRow: row)) else {
+            return super.view(atColumn: column, row: row, makeIfNecessary: true)
+        }
+        let rect = frameOfCell(atColumn: column, row: row)
+        let frame = window.convertToScreen(convert(rect, to: nil))
+        if let lastQuery, lastQuery.row == row, lastQuery.column == column, lastQuery.frame == frame {
+            return lastQuery.cell
+        }
+
+        guard let cell = delegate?.tableView?(self, viewFor: tableColumns[column], row: row) else { return nil }
+        // This cell is detached. Lay out its controls locally and supply their screen coordinates.
+        cell.frame = rect
+        cell.layoutSubtreeIfNeeded()
+        let parent = accessibilityCell(forColumn: column, row: row)
+        for case let control as NSControl in cell.subviews {
+            control.setAccessibilityParent(parent)
+            let y = cell.isFlipped ? frame.maxY - control.frame.maxY : frame.minY + control.frame.minY
+            let origin = NSPoint(x: frame.minX + control.frame.minX, y: y)
+            control.setAccessibilityFrame(NSRect(origin: origin, size: control.frame.size))
+        }
+        lastQuery = (row, column, frame, cell, parent)
+        return cell
+    }
+}
+
 private struct ModelTableView: NSViewRepresentable {
     let rows: [ModelRow]
     let modelIDs: [String]
@@ -48,7 +83,7 @@ private struct ModelTableView: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let table = NSTableView()
+        let table = ScoreTable()
         table.style = .inset
         table.rowSizeStyle = .custom
         table.intercellSpacing = NSSize(width: 17, height: 0)
@@ -69,7 +104,7 @@ private struct ModelTableView: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
-        guard let table = scroll.documentView as? NSTableView else { return }
+        guard let table = scroll.documentView as? ScoreTable else { return }
         context.coordinator.update(self, in: table)
     }
 
@@ -79,7 +114,8 @@ private struct ModelTableView: NSViewRepresentable {
 
         init(_ content: ModelTableView) { self.content = content }
 
-        func update(_ next: ModelTableView, in table: NSTableView) {
+        func update(_ next: ModelTableView, in table: ScoreTable) {
+            table.invalidateOffscreenCell()
             let previous = content
             content = next
             isUpdating = true

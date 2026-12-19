@@ -57,6 +57,10 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild \
 
 验收模型详情时，打开辅助功能检查器，从菜单栏面板点击一张模型卡片。确认检查器能读到「发布批次」和完整批次号，双击批次号能选中文字，点击「返回」后能再次看到原卡片。开启系统的「减弱动态效果」后，确认进入详情和返回都直接切换。关闭该选项时，两个方向都保留原有的淡入淡出和轻微缩放。
 
+## 性能验证
+
+检查设置进程的 CPU 时，使用超过一屏的模型数据。分别记录打开窗口、辅助功能读取屏幕外单元格和读取结束后的占用。确认读取不改变滚动位置，屏幕外的模型名称、档位和勾选状态与滚动到对应行后的一致。
+
 ## Xcode Canvas
 
 在 Xcode 打开 `IntelligenceSettingsView.swift`、`CodexResetSettingsView.swift` 或 `ProximitySettingsView.swift`，显示 Canvas 并选择 Live。三个预览都可以切换设置页。在「模型监控」搜索 `g62a`，可看到 GPT-6.2 Astra 一行，其中 high 列有渠道 A 和 B。清空搜索并点击 high 列，确认降序为 Astra、Sol、Opus，升序为 Sol、Astra、Opus，第三次恢复 Astra、Opus、Sol。「蓝牙解锁」可在示例 iPhone 和 Apple Watch 之间切换。
