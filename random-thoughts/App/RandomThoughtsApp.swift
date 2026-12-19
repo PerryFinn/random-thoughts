@@ -11,7 +11,12 @@ struct RandomThoughtsApp {
             return
         }
 #endif
-        let delegate = AppLifecycleDelegate()
+        let delegate: any NSApplicationDelegate
+        if CommandLine.arguments.dropFirst().first == SettingsProcessController.argument {
+            delegate = SettingsApplicationDelegate()
+        } else {
+            delegate = AppLifecycleDelegate()
+        }
         app.delegate = delegate
         withExtendedLifetime(delegate) {
             app.run()

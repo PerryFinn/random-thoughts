@@ -16,10 +16,15 @@ final class IntelligenceStore {
     private(set) var errorMessage: String?
     private var overview: IntelligenceResponse?
 
-    @ObservationIgnored private let fetchOverview: @Sendable (String?) async throws -> IntelligenceService.Update
-    @ObservationIgnored private let defaults: UserDefaults
-    @ObservationIgnored private let now: @MainActor @Sendable () -> Date
-    @ObservationIgnored private let sleep: @MainActor @Sendable (TimeInterval) async throws -> Void
+    private struct Services {
+        let fetchOverview: @Sendable (String?) async throws -> IntelligenceService.Update
+        let defaults: UserDefaults
+        let now: @MainActor @Sendable () -> Date
+        let sleep: @MainActor @Sendable (TimeInterval) async throws -> Void
+    }
+
+    @ObservationIgnored private let services: Services?
+    @ObservationIgnored private let send: ((SettingsRequest) -> Void)?
     @ObservationIgnored private var overviewETag: String?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var hasSavedSelection: Bool
@@ -39,10 +44,8 @@ final class IntelligenceStore {
         now: @escaping @MainActor @Sendable () -> Date,
         sleep: @escaping @MainActor @Sendable (TimeInterval) async throws -> Void
     ) {
-        self.fetchOverview = fetchOverview
-        self.defaults = defaults
-        self.now = now
-        self.sleep = sleep
+        services = Services(fetchOverview: fetchOverview, defaults: defaults, now: now, sleep: sleep)
+        send = nil
 
         if let savedIDs = defaults.array(forKey: Keys.selectedPointIDs) as? [String] {
             selectedPointIDs = Set(savedIDs)
@@ -58,6 +61,32 @@ final class IntelligenceStore {
         }
 
         lastRefreshAt = defaults.object(forKey: Keys.lastRefreshAt) as? Date
+    }
+
+    init(settingsCopy snapshot: ModelSettingsSnapshot, send: @escaping (SettingsRequest) -> Void) {
+        services = nil
+        self.send = send
+        hasSavedSelection = true
+        receive(snapshot)
+    }
+
+    var settingsSnapshot: ModelSettingsSnapshot {
+        ModelSettingsSnapshot(
+            overview: overview, selectedPointIDs: selectedPointIDs,
+            isRefreshing: isRefreshing, errorMessage: errorMessage
+        )
+    }
+
+    func receive(_ snapshot: ModelSettingsSnapshot) {
+        if let response = snapshot.overview { display(response) }
+        selectedPointIDs = snapshot.selectedPointIDs
+        isRefreshing = snapshot.isRefreshing
+        errorMessage = snapshot.errorMessage
+    }
+
+    func replaceSelection(_ ids: Set<String>) {
+        selectedPointIDs = Set(points.lazy.filter { ids.contains($0.id) }.prefix(Self.selectionLimit).map(\.id))
+        saveSelection()
     }
 
     var selectedPoints: [IntelligencePoint] {
@@ -166,7 +195,7 @@ final class IntelligenceStore {
     }
 
     func startUpdating() {
-        guard refreshTask == nil else { return }
+        guard refreshTask == nil, let sleep = services?.sleep else { return }
 
         AppTelemetry.refresh.info(
             "Automatic refresh started; intervalSeconds=\(Int(Self.refreshInterval), privacy: .public)"
@@ -192,6 +221,11 @@ final class IntelligenceStore {
     }
 
     func refresh() async {
+        guard let services else {
+            send?(.refresh)
+            return
+        }
+        let defaults = services.defaults
         guard !isRefreshing else {
             AppTelemetry.refresh.debug("Refresh skipped because one is already active")
             return
@@ -202,7 +236,7 @@ final class IntelligenceStore {
         defer { isRefreshing = false }
 
         do {
-            if case let .modified(response, eTag) = try await fetchOverview(overviewETag) {
+            if case let .modified(response, eTag) = try await services.fetchOverview(overviewETag) {
                 apply(response)
                 overviewETag = eTag
                 if let encoded = try? JSONEncoder().encode(response) {
@@ -210,7 +244,7 @@ final class IntelligenceStore {
                     defaults.set(eTag, forKey: Keys.cachedETag)
                 }
             }
-            lastRefreshAt = now()
+            lastRefreshAt = services.now()
             errorMessage = nil
             defaults.set(lastRefreshAt, forKey: Keys.lastRefreshAt)
             AppTelemetry.refresh.info(
@@ -224,7 +258,7 @@ final class IntelligenceStore {
         }
     }
 
-    private func apply(_ response: IntelligenceResponse) {
+    private func display(_ response: IntelligenceResponse) {
         overview = response
         sourceUpdatedAt = try? Date(response.snapshot.publishedAt, strategy: .iso8601)
         points = response.points.sorted { lhs, rhs in
@@ -232,7 +266,11 @@ final class IntelligenceStore {
             let rhsScore = rhs.overallScore ?? -.infinity
             return lhsScore == rhsScore ? lhs.id < rhs.id : lhsScore > rhsScore
         }
-        guard let defaultPoint = points.first else { return }
+    }
+
+    private func apply(_ response: IntelligenceResponse) {
+        display(response)
+        guard let defaultPoint = points.first, let defaults = services?.defaults else { return }
         if hasSavedSelection {
             reconcileSavedSelection()
             return
@@ -263,7 +301,11 @@ final class IntelligenceStore {
 
     private func saveSelection() {
         hasSavedSelection = true
-        defaults.set(Array(selectedPointIDs).sorted(), forKey: Keys.selectedPointIDs)
+        if let send {
+            send(.selection(selectedPointIDs))
+        } else {
+            services?.defaults.set(Array(selectedPointIDs).sorted(), forKey: Keys.selectedPointIDs)
+        }
     }
 }
 

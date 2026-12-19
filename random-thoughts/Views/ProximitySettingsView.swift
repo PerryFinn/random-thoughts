@@ -3,7 +3,8 @@ import Combine
 import SwiftUI
 
 struct ProximitySettingsView: View {
-    let store: ProximityLockStore
+    let store: ProximitySettingsSnapshot
+    let send: (ProximitySettingsAction) -> Void
     @State private var aliasEditorPresented = false
     @State private var aliasDraft = ""
     @State private var devicePickerPresented = false
@@ -18,18 +19,15 @@ struct ProximitySettingsView: View {
             automationSection
         }
         .formStyle(.grouped)
-        .onAppear {
-            store.refreshSystemState()
-        }
         .onReceive(
             NotificationCenter.default.publisher(
                 for: NSApplication.didBecomeActiveNotification
             )
         ) { _ in
-            store.refreshSystemState()
+            send(.refreshSystemState)
         }
         .alert("蓝牙解锁操作失败", isPresented: errorPresented) {
-            Button("好") { store.clearError() }
+            Button("好") { send(.clearError) }
         } message: {
             Text(store.lastError ?? "未知错误")
         }
@@ -37,7 +35,7 @@ struct ProximitySettingsView: View {
             TextField("设备名称", text: $aliasDraft)
             Button("取消", role: .cancel) {}
             Button("保存") {
-                store.renameSelectedDevice(to: aliasDraft)
+                send(.rename(aliasDraft))
             }
         } message: {
             Text("名称仅保存在这台 Mac 上；留空可恢复设备报告的名称。")
@@ -46,7 +44,7 @@ struct ProximitySettingsView: View {
             isPresented: $devicePickerPresented,
             onDismiss: performPendingDevicePickerAction
         ) {
-            ProximityDevicePickerSheet(store: store) { action in
+            ProximityDevicePickerSheet(store: store, send: send) { action in
                 pendingDevicePickerAction = action
             }
         }
@@ -63,7 +61,7 @@ struct ProximitySettingsView: View {
                     aliasDraft = store.selectedDeviceName ?? ""
                     aliasEditorPresented = true
                 },
-                stop: store.stopMonitoring
+                stop: { send(.stopMonitoring) }
             )
 
             LabeledContent("当前状态") {
@@ -72,7 +70,7 @@ struct ProximitySettingsView: View {
             }
 
             Button {
-                store.lockNow()
+                send(.lockNow)
             } label: {
                 Label("立即锁定屏幕", systemImage: "lock.display")
             }
@@ -168,13 +166,13 @@ struct ProximitySettingsView: View {
 
             HStack {
                 Button(store.hasPassword ? "更改密码…" : "设置密码…") {
-                    store.promptForPassword()
+                    send(.promptForPassword)
                 }
                 .pointerStyle(.link)
 
                 if store.hasPassword {
                     Button("移除密码", role: .destructive) {
-                        store.deletePassword()
+                        send(.deletePassword)
                     }
                     .pointerStyle(.link)
                 }
@@ -192,7 +190,7 @@ struct ProximitySettingsView: View {
 
             if !store.accessibilityTrusted {
                 Button("请求辅助功能权限") {
-                    store.requestAccessibilityPermission()
+                    send(.requestAccessibilityPermission)
                 }
                 .pointerStyle(.link)
             }
@@ -218,7 +216,7 @@ struct ProximitySettingsView: View {
             }
 
             Button("在 Finder 中打开脚本目录") {
-                store.openApplicationScriptsFolder()
+                send(.openApplicationScriptsFolder)
             }
             .pointerStyle(.link)
         } header: {
@@ -231,7 +229,7 @@ struct ProximitySettingsView: View {
     private var launchAtLoginBinding: Binding<Bool> {
         Binding(
             get: { store.launchAtLoginRequested },
-            set: { store.setLaunchAtLogin($0) }
+            set: { send(.setLaunchAtLogin($0)) }
         )
     }
 
@@ -239,9 +237,9 @@ struct ProximitySettingsView: View {
         defer { pendingDevicePickerAction = nil }
         switch pendingDevicePickerAction {
         case .select(let selection):
-            store.selectDevice(selection)
+            send(.select(selection))
         case .stopMonitoring:
-            store.stopMonitoring()
+            send(.stopMonitoring)
         case nil:
             break
         }
@@ -251,7 +249,7 @@ struct ProximitySettingsView: View {
         Binding(
             get: { store.lastError != nil },
             set: { isPresented in
-                if !isPresented { store.clearError() }
+                if !isPresented { send(.clearError) }
             }
         )
     }
@@ -270,7 +268,9 @@ struct ProximitySettingsView: View {
         Binding(
             get: { store.configuration[keyPath: keyPath] },
             set: { value in
-                store.setConfigurationValue(keyPath, to: value)
+                var configuration = store.configuration
+                configuration[keyPath: keyPath] = value
+                send(.configure(configuration))
             }
         )
     }

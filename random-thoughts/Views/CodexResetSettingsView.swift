@@ -1,16 +1,29 @@
 import SwiftUI
 
 struct CodexResetSettingsView: View {
-    @Bindable var store: CodexResetStore
+    @Binding var settings: CodexResetStore.Settings
+    let refreshFailed: () -> Bool
+
+    init(settings: Binding<CodexResetStore.Settings>, refreshFailed: @escaping () -> Bool) {
+        _settings = settings
+        self.refreshFailed = refreshFailed
+    }
+
+    init(store: CodexResetStore) {
+        self.init(
+            settings: Binding(get: { store.settings }, set: { store.settings = $0 }),
+            refreshFailed: { store.refreshFailed }
+        )
+    }
 
     var body: some View {
-        let enabled = store.settings.isEnabled
+        let enabled = settings.isEnabled
         Form {
             Section {
-                Toggle("启用提醒", isOn: $store.settings.isEnabled)
+                Toggle("启用提醒", isOn: $settings.isEnabled)
                     .pointerStyle(.link)
 
-                Picker("刷新间隔", selection: $store.settings.refreshMinutes) {
+                Picker("刷新间隔", selection: $settings.refreshMinutes) {
                     ForEach(CodexResetStore.Settings.refreshMinuteOptions, id: \.self) { minutes in
                         Text(minutes == 60 ? "1 小时" : "\(minutes) 分钟").tag(minutes)
                     }
@@ -18,13 +31,13 @@ struct CodexResetSettingsView: View {
                 .disabled(!enabled)
                 .pointerStyle(enabled ? .link : .default)
             } footer: {
-                if enabled && store.refreshFailed {
+                if enabled && refreshFailed() {
                     Text("更新失败")
                 }
             }
 
             Section {
-                Picker("重置后显示时长", selection: $store.settings.retentionHours) {
+                Picker("重置后显示时长", selection: $settings.retentionHours) {
                     ForEach([1, 6, 12, 24, 48], id: \.self) { hours in
                         Text("\(hours) 小时").tag(Optional(hours))
                     }
@@ -32,9 +45,9 @@ struct CodexResetSettingsView: View {
                 }
                 .pointerStyle(enabled ? .link : .default)
 
-                Toggle("显示重置预告", isOn: $store.settings.showsScheduledResets)
+                Toggle("显示重置预告", isOn: $settings.showsScheduledResets)
                     .pointerStyle(enabled ? .link : .default)
-                Toggle("显示 AI 预测", isOn: $store.settings.showsPredictions)
+                Toggle("显示 AI 预测", isOn: $settings.showsPredictions)
                     .pointerStyle(enabled ? .link : .default)
             }
             .disabled(!enabled)

@@ -2,6 +2,14 @@
 import Combine
 import SwiftUI
 
+private struct PreviewProximitySettings: View {
+    let store: ProximityLockStore
+
+    var body: some View {
+        ProximitySettingsView(store: store.settingsSnapshot, send: store.handleSettings)
+    }
+}
+
 @MainActor
 final class CanvasPreviewData: ObservableObject {
     let models: IntelligenceStore
@@ -35,7 +43,7 @@ final class CanvasPreviewData: ObservableObject {
             selection: selection,
             intelligenceContent: AnyView(IntelligenceSettingsView(store: models)),
             codexResetContent: AnyView(CodexResetSettingsView(store: resets)),
-            proximityContent: AnyView(ProximitySettingsView(store: proximity))
+            proximityContent: AnyView(PreviewProximitySettings(store: proximity))
         )
     }
 

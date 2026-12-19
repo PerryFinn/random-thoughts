@@ -1,12 +1,11 @@
 import AppKit
-import SwiftUI
 
 @MainActor
 final class AppLifecycleDelegate: NSObject, NSApplicationDelegate {
     private let store: IntelligenceStore
     private let resetStore: CodexResetStore
     private let proximityStore: ProximityLockStore
-    private let windowCoordinator: AppWindowCoordinator
+    private let settings: SettingsProcessController
     private var menuCommands: AppMenuCommands?
     private var menuBarStatusItem: MenuBarStatusItem?
 
@@ -24,22 +23,15 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate {
         self.store = store
         self.resetStore = resetStore
         self.proximityStore = proximityStore
-        windowCoordinator = AppWindowCoordinator { selection in
-            SettingsView(
-                selection: selection,
-                intelligenceContent: AnyView(IntelligenceSettingsView(store: store)),
-                codexResetContent: AnyView(CodexResetSettingsView(store: resetStore)),
-                proximityContent: AnyView(ProximitySettingsView(store: proximityStore))
-            )
-        }
+        settings = SettingsProcessController(store: store, resetStore: resetStore, proximityStore: proximityStore)
         super.init()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let app = NSApplication.shared
         let commands = AppMenuCommands(
-            showSettings: windowCoordinator.showSettings,
-            isSettingsKeyWindow: { [windowCoordinator] in windowCoordinator.isSettingsKeyWindow }
+            showSettings: settings.showSettings,
+            isSettingsKeyWindow: { false }
         )
         menuCommands = commands
         let menu = commands.makeMainMenu()
@@ -50,7 +42,7 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate {
             store: store,
             resetStore: resetStore,
             proximityStore: proximityStore,
-            showSettings: windowCoordinator.showSettings
+            showSettings: settings.showSettings
         )
         store.startUpdating()
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
@@ -60,8 +52,12 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        windowCoordinator.reopenSettingsIfOpen()
+        settings.reopenSettingsIfOpen()
         return false
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        settings.close()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

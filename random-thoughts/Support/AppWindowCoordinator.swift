@@ -7,13 +7,16 @@ final class AppWindowCoordinator: NSObject, NSWindowDelegate {
     private let present: @MainActor (NSWindow) -> Void
     private let settingsSelection = SettingsView.Selection()
     private var settingsWindow: NSWindow?
+    var onClose: ((SettingsRoute) -> Void)?
 
     init(
+        initialRoute: SettingsRoute = .intelligence,
         present: @escaping @MainActor (NSWindow) -> Void = AppWindowCoordinator.presentOnActiveDisplay,
         makeSettingsView: @escaping @MainActor (SettingsView.Selection) -> SettingsView
     ) {
         self.present = present
         self.makeSettingsView = makeSettingsView
+        settingsSelection.route = initialRoute
     }
 
     var isSettingsKeyWindow: Bool {
@@ -56,6 +59,7 @@ final class AppWindowCoordinator: NSObject, NSWindowDelegate {
         guard let window = notification.object as? NSWindow, window === settingsWindow else { return }
         settingsWindow = nil
         NSApplication.shared.setActivationPolicy(.accessory)
+        onClose?(settingsSelection.route)
     }
 
     private static func presentOnActiveDisplay(_ window: NSWindow) {
@@ -63,7 +67,7 @@ final class AppWindowCoordinator: NSObject, NSWindowDelegate {
         app.setActivationPolicy(.regular)
         centerOnActiveDisplay(window)
         app.unhide(nil)
-        app.activate()
+        app.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
     }
 

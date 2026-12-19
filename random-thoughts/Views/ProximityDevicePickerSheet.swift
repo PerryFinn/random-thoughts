@@ -8,7 +8,8 @@ enum ProximityDevicePickerAction {
 struct ProximityDevicePickerSheet: View {
     static let windowSize = CGSize(width: 500, height: 420)
 
-    let store: ProximityLockStore
+    let store: ProximitySettingsSnapshot
+    let send: (ProximitySettingsAction) -> Void
     let onCommit: (ProximityDevicePickerAction) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -32,10 +33,10 @@ struct ProximityDevicePickerSheet: View {
             .accessibilityHidden(true)
         }
         .onAppear {
-            store.beginDeviceSelection()
+            send(.beginDeviceSelection)
         }
         .onDisappear {
-            store.endDeviceSelection()
+            send(.endDeviceSelection)
         }
     }
 
@@ -205,7 +206,7 @@ struct ProximityDevicePickerSheet: View {
             }
 
             Button("重新扫描") {
-                store.restartDeviceDiscovery()
+                send(.restartDeviceDiscovery)
             }
             .disabled(store.bluetoothState != .poweredOn)
             .pointerStyle(store.bluetoothState == .poweredOn ? .link : .default)

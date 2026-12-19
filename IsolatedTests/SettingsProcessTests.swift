@@ -5,6 +5,35 @@ import Testing
 
 @MainActor
 struct SettingsProcessTests {
+    @Test func settingsCopyEditsOnlyThroughTheMainStore() async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let main = environment.makeIntelligenceStore()
+        await main.refresh()
+        let original = main.selectedPointIDs
+        var requests: [SettingsRequest] = []
+        let copy = IntelligenceStore(settingsCopy: main.settingsSnapshot) { requests.append($0) }
+        #expect(copy.points == main.points)
+        #expect(copy.selectedPointIDs == original)
+        copy.clearSelection()
+        #expect(main.selectedPointIDs == original)
+        #expect(environment.makeIntelligenceStore().selectedPointIDs == original)
+        guard case let .selection(ids) = requests.last else {
+            Issue.record("Missing selection edit")
+            return
+        }
+        main.replaceSelection(ids)
+        #expect(environment.makeIntelligenceStore().selectedPointIDs.isEmpty)
+        copy.receive(main.settingsSnapshot)
+        #expect(requests.count == 1)
+        await copy.refresh()
+        guard case .refresh = requests.last else {
+            Issue.record("Retry must reach the main process")
+            return
+        }
+        #expect(environment.transport.requests.count == 1)
+    }
+
     @Test func settingsChannelDeliversLargeAndConsecutiveUpdatesInOrder() async throws {
         let forward = Pipe()
         let backward = Pipe()
@@ -36,6 +65,33 @@ struct SettingsProcessTests {
         #expect(names == [alias, "最后一条"])
         #expect(closedOn == .proximityUnlock)
         #expect(disconnects == 1)
+    }
+
+    @Test func settingsReopensOnLastRouteAndReportsChangesOnClose() throws {
+        _ = NSApplication.shared
+        var window: NSWindow?
+        var routeOnClose: SettingsRoute?
+        var editor: SettingsView.Selection?
+        let coordinator = AppWindowCoordinator(initialRoute: .codexReset, present: { window = $0 }) { selection in
+            editor = selection
+            return SettingsView(
+                selection: selection, intelligenceContent: AnyView(EmptyView()),
+                codexResetContent: AnyView(EmptyView()), proximityContent: AnyView(EmptyView())
+            )
+        }
+        coordinator.onClose = { routeOnClose = $0 }
+        coordinator.showSettings()
+        let original = try #require(window)
+        defer { original.contentView = nil }
+        #expect(editor?.route == .codexReset)
+        editor?.route = .proximityUnlock
+        coordinator.showSettings()
+        #expect(window === original)
+        coordinator.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: original))
+        #expect(routeOnClose == .proximityUnlock)
+        window = nil
+        coordinator.reopenSettingsIfOpen()
+        #expect(window == nil)
     }
 
     @Test func quitIsFlushedBeforeExitButNeverSentOnWindowClose() throws {
