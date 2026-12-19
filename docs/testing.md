@@ -8,6 +8,8 @@
 
 ## 构建与隔离测试
 
+应用、两个 Xcode 测试目标和 Swift Package 均要求 macOS 27.0 或更高版本。
+
 在仓库根目录运行以下命令。`./script/build.sh` 默认只构建 Debug 应用，不会启动或终止应用。`./script/test-isolated.sh` 默认运行 Debug 隔离测试，无需生产应用宿主。
 
 ```bash
@@ -28,6 +30,23 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild \
   -configuration Debug -destination "platform=macOS,arch=$(uname -m)" \
   -derivedDataPath .build/DerivedData CODE_SIGNING_ALLOWED=NO build-for-testing
 ```
+
+### 核对最低系统版本
+
+在 Debug 和 Release 构建后，分别检查应用声明的 `LSMinimumSystemVersion` 和可执行文件的 `minos`。两项都应为 `27.0`。
+
+```bash
+for configuration in Debug Release; do
+  app=".build/DerivedData/Build/Products/$configuration/random-thoughts.app/Contents"
+  echo "$configuration"
+  plutil -extract LSMinimumSystemVersion raw "$app/Info.plist"
+  xcrun vtool -show-build "$app/MacOS/random-thoughts" | grep minos
+done
+```
+
+用 `xcodebuild -project random-thoughts.xcodeproj -alltargets -sdk macosx -configuration Debug -showBuildSettings` 检查三个目标的 `MACOSX_DEPLOYMENT_TARGET`。将 `Debug` 换成 `Release` 再检查一次。用 `swift package dump-package` 核对 `platforms` 中的 macOS 版本。
+
+如需检查测试产物，对各 `.xctest` 包内的 `Info.plist` 和可执行文件做同样的检查。编译 Release 宿主测试时，在上面的 `build-for-testing` 命令中加上 `ENABLE_TESTABILITY=YES`，以支持 `@testable import`。
 
 ## 启动与调试
 
@@ -63,7 +82,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild \
 
 在其他应用位于前台时打开「随想」面板。分别点击桌面和该应用的窗口，确认第一次点击就能收起面板，再次点击菜单栏图标可以重新打开。点击面板内的模型卡片，确认面板保持打开并进入详情。
 
-在 macOS 27 及以上版本，另行测试切换到其他菜单栏项目、按 ⌘Tab 切换应用和按 Esc。确认系统取消选中「随想」图标时面板随即收起。
+连续点击「随想」图标，至少完成两轮展开和收起。再分别测试切换到其他菜单栏项目、按 ⌘Tab 切换应用和按 Esc。每次系统取消选中图标时，确认面板随即收起。再点一次图标应能重新打开。
 
 首次获取模型数据失败且没有缓存时，在菜单栏面板点击「重试」。确认面板保持打开，未打开设置窗口。加载期间「重试」和失败提示消失，底栏显示「正在更新…」。再次失败后可以继续重试，悬停在错误提示上可查看详情。恢复连接后重试，确认面板展示已选模型。
 
@@ -88,6 +107,8 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild \
 验收模型详情时，打开辅助功能检查器，从菜单栏面板点击一张模型卡片。确认检查器能读到「发布批次」和完整批次号，双击批次号能选中文字，点击「返回」后能再次看到原卡片。开启系统的「减弱动态效果」后，确认进入详情和返回都直接切换。关闭该选项时，两个方向都保留原有的淡入淡出和轻微缩放。
 
 ## 性能验证
+
+蓝牙解锁的空闲、主动监控、被动监控和离开返回场景见[优化前的性能基线](research/bluetooth-baseline.md)。复测时沿用同一台 Mac、监控设备和采样方法。
 
 使用相同的构建配置、数据和交互步骤比较版本。分别记录冷启动、空闲、面板展开、切换详情、设置打开和全部收起后的 CPU 与物理内存占用。
 

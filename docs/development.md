@@ -1,6 +1,8 @@
 # 开发指南
 
-用 Xcode 打开 `random-thoughts.xcodeproj` 进行开发、预览和交互式调试。项目最低支持 macOS 26.5。
+用 Xcode 打开 `random-thoughts.xcodeproj` 进行开发、预览和交互式调试。应用、单元测试、UI 测试和隔离测试包的最低系统版本均为 macOS 27.0。
+
+菜单栏面板通过 `NSStatusItemExpandedInterfaceDelegate` 跟随系统选中状态。用户点击其他应用时，系统可能仍保持选中。面板展开期间保留外部点击监听，收起时移除监听并结束菜单栏会话。
 
 ## 项目结构
 

@@ -70,9 +70,7 @@ struct AppMenuTests {
         #expect(didShowSettings)
     }
 
-    @Test
-    @available(macOS 27.0, *)
-    func menuBarPanelClosesWhenTheSystemEndsTrackingAndCanReopen() throws {
+    @Test func menuBarPanelClosesWhenTheSystemEndsTrackingAndCanReopen() throws {
         let item = NSStatusItem()
         let presentation = MenuBarPresentation { _ in nil }
         presentation.attach(to: item)

@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "RandomThoughtsIsolation",
-    platforms: [.macOS("26.5")],
+    platforms: [.macOS("27.0")],
     products: [
         .library(name: "random_thoughts", targets: ["random_thoughts"])
     ],

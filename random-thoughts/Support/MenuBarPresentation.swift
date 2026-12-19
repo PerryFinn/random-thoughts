@@ -20,9 +20,7 @@ final class MenuBarPresentation: NSObject {
             } else {
                 stopMonitoring?()
                 stopMonitoring = nil
-                if #available(macOS 27.0, *) {
-                    item?.expandedInterfaceSession?.cancel()
-                }
+                item?.expandedInterfaceSession?.cancel()
             }
             onChange?(isPresented)
         }
@@ -46,20 +44,10 @@ final class MenuBarPresentation: NSObject {
 
     func attach(to item: NSStatusItem) {
         self.item = item
-        if #available(macOS 27.0, *) {
-            item.expandedInterfaceDelegate = self
-        } else {
-            item.button?.target = self
-            item.button?.action = #selector(togglePanel)
-        }
-    }
-
-    @objc private func togglePanel() {
-        isPresented.toggle()
+        item.expandedInterfaceDelegate = self
     }
 }
 
-@available(macOS 27.0, *)
 extension MenuBarPresentation: NSStatusItemExpandedInterfaceDelegate {
     func statusItem(_ statusItem: NSStatusItem, didBegin expandedInterfaceSession: NSStatusItemExpandedInterfaceSession) {
         isPresented = true
