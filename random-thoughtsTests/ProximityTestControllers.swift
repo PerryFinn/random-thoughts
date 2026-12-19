@@ -32,6 +32,11 @@ final class FakeBluetoothController: ProximityBluetoothControlling {
             send(.signal(deviceID: id, rssi: rssi, active: true, at: start.addingTimeInterval(Double(index))))
         }
     }
+
+    func simulateSignalLoss(startingAt start: Date) {
+        sendReadings([-50, -50], startingAt: start)
+        send(.tick(start.addingTimeInterval(1 + configuration.signalTimeout)))
+    }
 }
 
 @MainActor

@@ -89,9 +89,7 @@ struct ProximityMonitoringTests {
         defer { environment.close() }
         let (store, bluetooth, system) = startMonitoringWithPassword(in: environment)
         system.lockResponse = .pending
-        let start = environment.clock.now
-        bluetooth.sendReadings([-50, -50], startingAt: start)
-        bluetooth.send(.tick(start.addingTimeInterval(61)))
+        bluetooth.simulateSignalLoss(startingAt: environment.clock.now)
         try #require(system.lockRequests == 1)
         #expect(system.notifiedReasons.isEmpty)
         #expect(system.scriptEvents.isEmpty)
@@ -168,6 +166,30 @@ struct ProximityMonitoringTests {
         #expect(system.displaySleepRequests == 0)
     }
 
+    @Test(arguments: [FakeProximitySystemController.LockResponse.locked, .rejected])
+    func manualLockTakesPriorityOverAnAutomaticRetry(
+        response: FakeProximitySystemController.LockResponse
+    ) async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let (store, bluetooth, system) = startMonitoringWithPassword(in: environment)
+        let clock = environment.clock
+        system.lockResponse = .rejected
+        bluetooth.simulateSignalLoss(startingAt: clock.now)
+        try #require(system.lockRequests == 1)
+        await clock.waitForSleep(number: 1)
+
+        system.lockResponse = response
+        store.lockNow()
+        #expect(system.lockRequests == 2)
+        #expect(system.lockFailures.count == (response == .rejected ? 1 : 0))
+        clock.advance(by: 1)
+        await waitUntil(timeout: .milliseconds(100)) { system.lockRequests > 2 }
+        #expect(system.lockRequests == 2)
+        #expect(system.notifiedReasons.isEmpty)
+        #expect(system.scriptEvents.isEmpty)
+    }
+
     @Test(arguments: [FakeProximitySystemController.LockResponse.pending, .rejected])
     func automaticLockTriesAtOneSecondIntervalsAndWarnsOnceAfterThreeFailures(
         response: FakeProximitySystemController.LockResponse
@@ -179,8 +201,7 @@ struct ProximityMonitoringTests {
         system.lockResponse = response
         system.wasPlaying = true
         store.setConfigurationValue(\.turnOffDisplayOnLock, to: true)
-        bluetooth.sendReadings([-50, -50], startingAt: clock.now)
-        bluetooth.send(.tick(clock.now.addingTimeInterval(61)))
+        bluetooth.simulateSignalLoss(startingAt: clock.now)
         try #require(system.lockRequests == 1)
 
         for attempt in 1...2 {
@@ -212,7 +233,37 @@ struct ProximityMonitoringTests {
         #expect(system.scriptEvents.isEmpty)
     }
 
-    @Test func delayedLockConfirmationStopsRetriesEvenWithoutASystemNotification() async throws {
+    @Test(arguments: [FakeProximitySystemController.LockResponse.rejected, .pending])
+    func aLockBetweenRetriesRequiresAnAcceptedRequestToReportSuccess(
+        firstResponse: FakeProximitySystemController.LockResponse
+    ) async throws {
+        let environment = try IsolatedTestEnvironment()
+        defer { environment.close() }
+        let (store, bluetooth, system) = startMonitoringWithPassword(in: environment)
+        let clock = environment.clock
+        store.setConfigurationValue(\.turnOffDisplayOnLock, to: true)
+        system.lockResponse = firstResponse
+        bluetooth.simulateSignalLoss(startingAt: clock.now)
+        await clock.waitForSleep(number: 1)
+        system.lockResponse = .rejected
+        clock.advance(by: 1)
+        await clock.waitForSleep(number: 2)
+
+        system.screenLocked = true
+        store.handleSystemEvent(.screenLocked)
+        clock.advance(by: 1)
+        #expect(system.lockRequests == 2)
+        #expect(system.lockFailures.isEmpty)
+        let accepted = firstResponse == .pending
+        #expect(system.notifiedReasons == (accepted ? [.lost] : []))
+        #expect(system.scriptEvents == (accepted ? ["lost:none"] : []))
+        #expect(system.displaySleepRequests == (accepted ? 1 : 0))
+    }
+
+    @Test(arguments: [false, true])
+    func delayedLockConfirmationStopsRetriesEvenWithoutASystemNotification(
+        returnsBeforeNextCheck: Bool
+    ) async throws {
         let environment = try IsolatedTestEnvironment()
         defer { environment.close() }
         let (store, bluetooth, system) = startMonitoringWithPassword(in: environment)
@@ -227,6 +278,9 @@ struct ProximityMonitoringTests {
         #expect(system.notifiedReasons.isEmpty)
 
         system.screenLocked = true
+        if returnsBeforeNextCheck {
+            bluetooth.sendReadings([-50, -50], startingAt: clock.now.addingTimeInterval(15))
+        }
         clock.advance(by: 1)
         await waitUntil(timeout: .seconds(1)) { !system.notifiedReasons.isEmpty }
         #expect(system.notifiedReasons == [.away])
@@ -234,6 +288,7 @@ struct ProximityMonitoringTests {
         #expect(system.lockRequests == 2)
         #expect(system.notifiedReasons == [.away])
         #expect(system.scriptEvents == ["away:-95"])
+        if returnsBeforeNextCheck { #expect(system.lockNotification == nil) }
         #expect(system.lockFailures.isEmpty)
         #expect(system.displaySleepRequests == 0)
     }
@@ -249,11 +304,10 @@ struct ProximityMonitoringTests {
         let (store, bluetooth, system) = startMonitoringWithPassword(in: environment)
         let start = environment.clock.now
         system.lockResponse = .pending
-        bluetooth.sendReadings([-50, -50], startingAt: start)
         if change == .returned {
-            bluetooth.sendReadings(Array(repeating: -95, count: 12), startingAt: start.addingTimeInterval(2))
+            bluetooth.sendReadings([-50, -50] + Array(repeating: -95, count: 12), startingAt: start)
         } else {
-            bluetooth.send(.tick(start.addingTimeInterval(61)))
+            bluetooth.simulateSignalLoss(startingAt: start)
         }
         try #require(system.lockRequests == 1)
         await environment.clock.waitForSleep(number: 1)

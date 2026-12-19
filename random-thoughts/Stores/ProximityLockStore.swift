@@ -53,8 +53,9 @@ final class ProximityLockStore {
     @ObservationIgnored private var playbackResumeTask: Task<Void, Never>?
 
     private struct PendingLock {
-        let reason: ProximityPresenceReason?
+        let automaticReason: ProximityPresenceReason?
         let rssi: Int?
+        var hasAcceptedRequest = false
         var confirmationTask: Task<Void, Never>?
     }
 
@@ -234,9 +235,9 @@ final class ProximityLockStore {
         }
         configuration = updated
         if !updated.automaticLockEnabled
-            || (pendingLock?.reason == .lost && updated.signalTimeout > oldConfiguration.signalTimeout)
-            || (pendingLock?.reason == .away && updated.lockDelay > oldConfiguration.lockDelay) {
-            cancelAutomaticLock()
+            || (pendingLock?.automaticReason == .lost && updated.signalTimeout > oldConfiguration.signalTimeout)
+            || (pendingLock?.automaticReason == .away && updated.lockDelay > oldConfiguration.lockDelay) {
+            stopAutomaticLockRetries()
         }
         saveConfiguration()
         if started, configuration.selectedDeviceID != nil, bluetoothController == nil {
@@ -325,7 +326,7 @@ final class ProximityLockStore {
         guard !systemController.isScreenLocked else { return }
         observeSystemEvents()
         cancelPendingUnlock()
-        performLock(reason: nil)
+        performLock()
     }
 
     func promptForPassword() {
@@ -382,7 +383,7 @@ final class ProximityLockStore {
     }
 
     private func resetMonitoringState() {
-        cancelAutomaticLock()
+        stopAutomaticLockRetries()
         cancelPendingApproachActions()
         detector = ProximityPresenceDetector()
         latestRSSI = nil
@@ -473,7 +474,7 @@ final class ProximityLockStore {
         from previousState: ProximityPresenceDetector.State
     ) {
         if reason == .close {
-            cancelAutomaticLock()
+            stopAutomaticLockRetries()
             if configuration.automaticLockEnabled {
                 systemController.removeLockNotification()
             }
@@ -495,7 +496,7 @@ final class ProximityLockStore {
 
         cancelPendingApproachActions()
         if canAutomaticallyLock(for: reason), !systemController.isScreenLocked {
-            performLock(reason: reason)
+            performLock(automaticReason: reason)
         }
     }
 
@@ -513,21 +514,28 @@ final class ProximityLockStore {
         }
     }
 
-    private func cancelAutomaticLock() {
-        guard pendingLock?.reason != nil else { return }
-        finishUnconfirmedLock()
+    private func stopAutomaticLockRetries() {
+        guard pendingLock?.automaticReason != nil else { return }
+        if systemController.isScreenLocked {
+            screenDidLock()
+        } else {
+            finishUnconfirmedLock()
+        }
     }
 
-    private func performLock(reason: ProximityPresenceReason?) {
-        guard pendingLock == nil else { return }
-        pendingLock = PendingLock(reason: reason, rssi: latestRSSI)
-        pauseNowPlayingIfNeeded()
-        requestLock(retriesRemaining: reason == nil ? 0 : 2)
+    private func performLock(automaticReason: ProximityPresenceReason? = nil) {
+        let manualOverride = automaticReason == nil && pendingLock?.automaticReason != nil
+        guard pendingLock == nil || manualOverride else { return }
+        pendingLock?.confirmationTask?.cancel()
+        pendingLock = PendingLock(automaticReason: automaticReason, rssi: latestRSSI)
+        if !manualOverride { pauseNowPlayingIfNeeded() }
+        requestLock(retriesRemaining: automaticReason == nil ? 0 : 2)
     }
 
     private func requestLock(retriesRemaining: Int) {
         do {
             try systemController.lockScreen()
+            pendingLock?.hasAcceptedRequest = true
             AppTelemetry.proximity.info("Screen lock requested")
         } catch {
             if retriesRemaining == 0 {
@@ -544,8 +552,8 @@ final class ProximityLockStore {
             guard let self, !Task.isCancelled else { return }
             if self.systemController.isScreenLocked {
                 self.screenDidLock()
-            } else if let reason = self.pendingLock?.reason, !self.canAutomaticallyLock(for: reason) {
-                self.cancelAutomaticLock()
+            } else if let reason = self.pendingLock?.automaticReason, !self.canAutomaticallyLock(for: reason) {
+                self.finishUnconfirmedLock()
             } else if retriesRemaining > 0 {
                 self.requestLock(retriesRemaining: retriesRemaining - 1)
             } else {
@@ -572,10 +580,11 @@ final class ProximityLockStore {
         guard let lock = pendingLock else { return }
         lock.confirmationTask?.cancel()
         pendingLock = nil
+        guard lock.hasAcceptedRequest else { return }
         if configuration.turnOffDisplayOnLock {
             systemController.sleepDisplay()
         }
-        if let reason = lock.reason {
+        if let reason = lock.automaticReason {
             systemController.notifyLocked(reason: reason)
             systemController.runEventScript(argument: reason.rawValue, rssi: lock.rssi)
         }
@@ -663,7 +672,7 @@ final class ProximityLockStore {
             }
 
         case .systemSleep:
-            cancelAutomaticLock()
+            stopAutomaticLockRetries()
             cancelPendingApproachActions()
             systemSleeping = true
 

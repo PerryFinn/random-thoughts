@@ -86,7 +86,7 @@ log stream --process "$pid" --level debug --style compact --timeout 210 \
 - 返回时，用随想请求撤销锁屏通知作为首个可观察响应。被动模式采用返回后系统记录中首个达到靠近阈值的读数（−50 dBm）。主动模式采用撤销前最近一次发给随想的 `CBMsgIdPeripheralRSSIUpdated`，日志未提供该次读数。两种起点不同，不比较毫秒值的快慢。
 - 用 `loginwindow` 的认证结果、`sharingd` 的 Apple Watch 解锁结果和随想的 `Unlock keystrokes posted` 日志交叉核对。分别记录亮屏、按键和系统解锁。
 
-复测主规格的精确耗时时，在同一时间轴上标记 `updateMonitoredPeripheral(rssi:)` 收到的有效 RSSI。离开从连续弱信号的首个样本算到 `performLock(reason:)` 调用 `lockScreen`。返回从达到靠近阈值的首个有效样本算到 `handlePresence(present:reason:)` 收到 `.close`。
+复测主规格的精确耗时时，在同一时间轴上标记 `updateMonitoredPeripheral(rssi:)` 收到的有效 RSSI。离开从连续弱信号的首个样本算到 `requestLock(retriesRemaining:)` 首次调用 `lockScreen`。返回从达到靠近阈值的首个有效样本算到 `handlePresence(present:reason:)` 收到 `.close`。
 
 ## 未实测项
 
