@@ -1,13 +1,13 @@
 import AppKit
-import Observation
 
 @MainActor
-@Observable
 final class MenuBarPresentation: NSObject {
     typealias MonitorOutsideClicks = @MainActor (@escaping @MainActor () -> Void) -> (() -> Void)?
 
     private let monitorOutsideClicks: MonitorOutsideClicks
-    @ObservationIgnored private var stopMonitoring: (() -> Void)?
+    private var stopMonitoring: (() -> Void)?
+    private weak var item: NSStatusItem?
+    var onChange: ((Bool) -> Void)?
 
     var isPresented = false {
         didSet {
@@ -20,7 +20,11 @@ final class MenuBarPresentation: NSObject {
             } else {
                 stopMonitoring?()
                 stopMonitoring = nil
+                if #available(macOS 27.0, *) {
+                    item?.expandedInterfaceSession?.cancel()
+                }
             }
+            onChange?(isPresented)
         }
     }
 
@@ -41,11 +45,12 @@ final class MenuBarPresentation: NSObject {
     }
 
     func attach(to item: NSStatusItem) {
+        self.item = item
         if #available(macOS 27.0, *) {
             item.expandedInterfaceDelegate = self
         } else {
-            item.target = self
-            item.action = #selector(togglePanel)
+            item.button?.target = self
+            item.button?.action = #selector(togglePanel)
         }
     }
 

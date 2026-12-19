@@ -37,6 +37,7 @@ let package = Package(
                 "Support/AppTelemetry.swift",
                 "Support/AppWindowCoordinator.swift",
                 "Support/MenuBarPresentation.swift",
+                "Support/MenuBarWindow.swift",
                 "Views/CodexResetSettingsView.swift",
                 "Views/IntelligenceCard.swift",
                 "Views/IntelligenceDetailView.swift",

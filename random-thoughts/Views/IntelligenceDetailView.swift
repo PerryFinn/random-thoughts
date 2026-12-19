@@ -12,13 +12,11 @@ struct IntelligenceDetailView: View {
             header
 
             ScrollView(.vertical) {
-                GlassEffectContainer(spacing: 10) {
-                    VStack(spacing: 10) {
-                        overallScore
-                        axisScores
-                    }
-                    .padding(1)
+                VStack(spacing: 10) {
+                    overallScore
+                    axisScores
                 }
+                .padding(1)
             }
             .scrollBounceBehavior(.basedOnSize)
 
@@ -71,7 +69,7 @@ struct IntelligenceDetailView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .glassEffect(.regular, in: .rect(cornerRadius: 12))
+        .background(.primary.opacity(0.055), in: .rect(cornerRadius: 12))
         .accessibilityElement(children: .combine)
     }
 
@@ -99,7 +97,7 @@ struct IntelligenceDetailView: View {
             }
         }
         .padding(14)
-        .glassEffect(.regular, in: .rect(cornerRadius: 12))
+        .background(.primary.opacity(0.055), in: .rect(cornerRadius: 12))
     }
 
     private var footer: some View {

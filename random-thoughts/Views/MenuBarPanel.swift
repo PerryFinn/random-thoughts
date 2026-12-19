@@ -9,6 +9,7 @@ struct MenuBarPanel: View {
     let showSettings: () -> Void
     let resetStore: CodexResetStore?
     let proximityStore: ProximityLockStore?
+    let maximumCardHeight: CGFloat
     let quit: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selectedPointID: IntelligencePoint.ID?
@@ -19,12 +20,14 @@ struct MenuBarPanel: View {
         selectedPointID: IntelligencePoint.ID? = nil,
         resetStore: CodexResetStore? = nil,
         proximityStore: ProximityLockStore? = nil,
+        maximumCardHeight: CGFloat = Layout.maximumCardAreaHeight,
         quit: @escaping () -> Void = { NSApplication.shared.terminate(nil) }
     ) {
         self.store = store
         self.showSettings = showSettings
         self.resetStore = resetStore
         self.proximityStore = proximityStore
+        self.maximumCardHeight = min(maximumCardHeight, Layout.maximumCardAreaHeight)
         self.quit = quit
         _selectedPointID = State(initialValue: selectedPointID)
     }
@@ -69,38 +72,35 @@ struct MenuBarPanel: View {
                 MenuBarEmptySelectionView()
             } else {
                 ScrollView(.vertical) {
-                    GlassEffectContainer(spacing: Layout.cardSpacing) {
-                        VStack(alignment: .leading, spacing: Layout.groupSpacing) {
-                            ForEach(groups) { group in
-                                VStack(alignment: .leading, spacing: Layout.headerSpacing) {
-                                    modelGroupHeader(for: group.id)
-
-                                    LazyVGrid(columns: gridColumns, spacing: Layout.cardSpacing) {
-                                        ForEach(group.points) { point in
-                                            Button {
-                                                showDetail(for: point)
-                                            } label: {
-                                                IntelligenceCard(
-                                                    point: point,
-                                                    modelName: store.modelName(for: point.model),
-                                                    effortLabel: store.selectionLabel(for: point)
-                                                )
-                                                .contentShape(Rectangle())
-                                            }
-                                            .buttonStyle(.plain)
-                                            .pointerStyle(.link)
-                                            .accessibilityHint("打开模型详情")
+                    VStack(alignment: .leading, spacing: Layout.groupSpacing) {
+                        ForEach(groups) { group in
+                            VStack(alignment: .leading, spacing: Layout.headerSpacing) {
+                                modelGroupHeader(for: group.id)
+                                LazyVGrid(columns: gridColumns, spacing: Layout.cardSpacing) {
+                                    ForEach(group.points) { point in
+                                        Button {
+                                            showDetail(for: point)
+                                        } label: {
+                                            IntelligenceCard(
+                                                point: point,
+                                                modelName: store.modelName(for: point.model),
+                                                effortLabel: store.selectionLabel(for: point)
+                                            )
+                                            .contentShape(Rectangle())
                                         }
+                                        .buttonStyle(.plain)
+                                        .pointerStyle(.link)
+                                        .accessibilityHint("打开模型详情")
                                     }
                                 }
                             }
                         }
-                        .padding(.horizontal, 1)
                     }
+                    .padding(.horizontal, 1)
                     .padding(.vertical, 1)
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .frame(height: min(cardContentHeight(for: groups), Layout.maximumCardAreaHeight))
+                .frame(height: min(cardContentHeight(for: groups), maximumCardHeight))
             }
 
             footer

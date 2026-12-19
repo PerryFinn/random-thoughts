@@ -50,7 +50,7 @@ struct IntelligenceCard: View {
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(minHeight: Self.minimumHeight)
-        .glassEffect(.regular, in: .rect(cornerRadius: 12))
+        .background(.primary.opacity(0.055), in: .rect(cornerRadius: 12))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilitySummary)
     }

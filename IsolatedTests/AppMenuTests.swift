@@ -4,6 +4,40 @@ import Testing
 
 @MainActor
 struct AppMenuTests {
+    @Test func panelStaysBelowItsAnchorWhenSwitchingBetweenOverviewAndDetails() {
+        let visible = NSRect(x: -1440, y: 40, width: 1440, height: 860)
+        let anchor = NSRect(x: -70, y: 900, width: 28, height: 28)
+        let overview = MenuBarWindow.frame(for: NSSize(width: 568, height: 716), anchor: anchor, visible: visible)
+        let detail = MenuBarWindow.frame(for: NSSize(width: 568, height: 352), anchor: anchor, visible: visible)
+        #expect(visible.contains(overview))
+        #expect(overview.maxY < anchor.minY)
+        #expect(overview.maxY == detail.maxY)
+        #expect(overview.midX == detail.midX)
+        #expect(detail.height == 352)
+    }
+
+    @Test func compactScreenLimitsPanelSizeAndKeepsLeftEdgeVisible() {
+        let visible = NSRect(x: 0, y: 80, width: 1024, height: 640)
+        let frame = MenuBarWindow.frame(
+            for: NSSize(width: 568, height: 716),
+            anchor: NSRect(x: 8, y: 720, width: 24, height: 24),
+            visible: visible
+        )
+        #expect(visible.contains(frame))
+        #expect(frame.width == 568)
+        #expect(frame.height > 600)
+    }
+
+    @Test func windowFollowsPresentationOncePerChange() {
+        let presentation = MenuBarPresentation { _ in nil }
+        var events: [Bool] = []
+        presentation.onChange = { events.append($0) }
+        presentation.isPresented = true
+        presentation.isPresented = true
+        presentation.isPresented = false
+        #expect(events == [true, false])
+    }
+
     @Test func menuOffersSettingsAndQuitAndClosesOnlyTheKeySettingsWindow() throws {
         var didShowSettings = false
         var settingsIsKey = true
