@@ -129,7 +129,7 @@ struct ProximityMonitoringTests {
     }
 
     @Test(arguments: [true, false])
-    func unlockLeavesTheReplacementPlayerAlone(playing: Bool) throws {
+    func unlockPreservesPlaybackStateSetWhileLocked(playing: Bool) throws {
         let environment = try IsolatedTestEnvironment()
         defer { environment.close() }
         let (store, _, system) = startMonitoringWithPassword(in: environment)
@@ -137,7 +137,6 @@ struct ProximityMonitoringTests {
         store.lockNow()
         try #require(system.pauseCount == 1)
 
-        // The user takes over the system player while the screen is locked.
         system.isPlaying = playing
         system.screenLocked = false
         store.handleSystemEvent(.screenUnlocked)
