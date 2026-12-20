@@ -6,20 +6,9 @@
 extern int SACLockScreenImmediate(void);
 
 typedef enum {
-    MRCommandPlay = 0,
     MRCommandPause = 1,
 } MRCommand;
 
-typedef void (^MRNowPlayingStateHandler)(Boolean isPlaying);
-
-extern void MRMediaRemoteGetNowPlayingApplicationPID(
-    dispatch_queue_t queue,
-    void (^handler)(pid_t)
-);
-extern void MRMediaRemoteGetNowPlayingApplicationIsPlaying(
-    dispatch_queue_t queue,
-    MRNowPlayingStateHandler handler
-);
 extern Boolean MRMediaRemoteSendCommand(MRCommand command, CFTypeRef userInfo);
 
 void RTWakeDisplay(void)
@@ -37,19 +26,7 @@ int RTLockScreenImmediate(void)
     return SACLockScreenImmediate();
 }
 
-void RTGetNowPlayingState(
-    dispatch_queue_t queue,
-    RTNowPlayingStateHandler handler
-)
+bool RTPauseNowPlaying(void)
 {
-    MRMediaRemoteGetNowPlayingApplicationPID(queue, ^(pid_t playerPID) {
-        MRMediaRemoteGetNowPlayingApplicationIsPlaying(queue, ^(Boolean isPlaying) {
-            handler(playerPID, isPlaying);
-        });
-    });
-}
-
-bool RTSendMediaCommand(RTMediaCommand command)
-{
-    return MRMediaRemoteSendCommand((MRCommand)command, NULL);
+    return MRMediaRemoteSendCommand(MRCommandPause, NULL);
 }

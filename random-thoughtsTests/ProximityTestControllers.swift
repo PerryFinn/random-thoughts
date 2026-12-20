@@ -58,13 +58,8 @@ final class FakeProximitySystemController: ProximitySystemControlling {
     var scriptEvents: [String] = []
     var enteredPasswords: [String] = []
     var accessibilityPermissionRequests = 0
-    var playerPID: pid_t = 101
     var isPlaying = false
-    var acceptsPause = true
-    var delayNextPlaybackCheck = false
-    var completePlaybackCheck: (() -> Void)?
     var pauseCount = 0
-    var resumeCount = 0
     var powerWarnings = 0
     var passwordPrompts = 0
 
@@ -97,23 +92,9 @@ final class FakeProximitySystemController: ProximitySystemControlling {
     func wakeDisplay() { wakeRequests += 1 }
     func sendEscapeKey() {}
     func enterPassword(_ password: String) { enteredPasswords.append(password) }
-    func checkNowPlaying(completion: @escaping (pid_t, Bool) -> Void) {
-        if delayNextPlaybackCheck {
-            delayNextPlaybackCheck = false
-            completePlaybackCheck = { [playerPID, isPlaying] in completion(playerPID, isPlaying) }
-        } else {
-            completion(playerPID, isPlaying)
-        }
-    }
-    func pauseNowPlaying() -> Bool {
+    func pauseNowPlaying() {
         pauseCount += 1
-        guard acceptsPause else { return false }
         isPlaying = false
-        return true
-    }
-    func resumeNowPlaying() {
-        resumeCount += 1
-        isPlaying = true
     }
 
     func runEventScript(argument: String, rssi: Int?) {

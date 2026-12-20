@@ -191,16 +191,12 @@ final class ProximitySystemController: NSObject, ProximitySystemControlling {
         postKey(code: 52, isDown: false)
     }
 
-    func checkNowPlaying(completion: @escaping (pid_t, Bool) -> Void) {
-        RTGetNowPlayingState(.main) { completion($0, $1) }
-    }
-
-    func pauseNowPlaying() -> Bool {
-        RTSendMediaCommand(RTMediaCommandPause)
-    }
-
-    func resumeNowPlaying() {
-        _ = RTSendMediaCommand(RTMediaCommandPlay)
+    func pauseNowPlaying() {
+        if RTPauseNowPlaying() {
+            AppTelemetry.proximity.info("Media pause requested")
+        } else {
+            AppTelemetry.proximity.debug("Media pause request declined")
+        }
     }
 
     func runEventScript(argument: String, rssi: Int?) {

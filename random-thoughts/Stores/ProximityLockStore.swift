@@ -48,15 +48,10 @@ final class ProximityLockStore {
     @ObservationIgnored private var displaySleeping = false
     @ObservationIgnored private var systemSleeping = false
     @ObservationIgnored private var inScreensaver = false
-    @ObservationIgnored private var playbackState = PlaybackState.idle
     @ObservationIgnored private var pendingLock: PendingLock?
     @ObservationIgnored private var lockedAutomatically = false
     @ObservationIgnored private var unlockCycle = ProximityScreenUnlockPolicy()
     @ObservationIgnored private var unlockConfirmationTask: Task<Void, Never>?
-
-    private enum PlaybackState: Equatable {
-        case idle, checking(UUID), pausedByApp(pid_t)
-    }
 
     private struct PendingLock {
         let automaticReason: ProximityPresenceReason?
@@ -542,7 +537,9 @@ final class ProximityLockStore {
         guard pendingLock == nil || manualOverride else { return }
         pendingLock?.confirmationTask?.cancel()
         pendingLock = PendingLock(automaticReason: automaticReason, rssi: latestRSSI)
-        if !manualOverride { pauseNowPlayingIfNeeded() }
+        if !manualOverride && configuration.pauseNowPlaying {
+            systemController.pauseNowPlaying()
+        }
         requestLock(retriesRemaining: automaticReason == nil ? 0 : 2)
     }
 
@@ -579,7 +576,6 @@ final class ProximityLockStore {
     private func finishUnconfirmedLock(failure: String? = nil) {
         pendingLock?.confirmationTask?.cancel()
         pendingLock = nil
-        resumeNowPlayingIfNeeded()
         if let failure {
             systemController.presentLockFailure(failure)
             AppTelemetry.proximity.error("Screen lock failed")
@@ -593,10 +589,7 @@ final class ProximityLockStore {
         guard let lock = pendingLock else { return }
         lock.confirmationTask?.cancel()
         pendingLock = nil
-        guard lock.hasAcceptedRequest else {
-            if case .checking = playbackState { playbackState = .idle }
-            return
-        }
+        guard lock.hasAcceptedRequest else { return }
         if configuration.turnOffDisplayOnLock {
             systemController.sleepDisplay()
         }
@@ -646,41 +639,6 @@ final class ProximityLockStore {
             } catch {
                 self.lastError = error.localizedDescription
             }
-        }
-    }
-
-    private func pauseNowPlayingIfNeeded() {
-        playbackState = .idle
-        guard configuration.pauseNowPlaying else { return }
-        withCurrentPlayer { store, playerPID, isPlaying in
-            guard isPlaying, store.configuration.pauseNowPlaying else { return }
-            if store.systemController.pauseNowPlaying() {
-                store.playbackState = .pausedByApp(playerPID)
-            }
-        }
-    }
-
-    private func resumeNowPlayingIfNeeded() {
-        guard pendingLock == nil else { return }
-        guard case .pausedByApp(let pausedPID) = playbackState else {
-            playbackState = .idle
-            return
-        }
-        withCurrentPlayer { store, playerPID, isPlaying in
-            guard playerPID == pausedPID, !isPlaying, !store.systemController.isScreenLocked else { return }
-            store.systemController.resumeNowPlaying()
-        }
-    }
-
-    private func withCurrentPlayer(_ action: @escaping (ProximityLockStore, pid_t, Bool) -> Void) {
-        // A reply for an earlier lock must not control the next one.
-        let checkID = UUID()
-        playbackState = .checking(checkID)
-        systemController.checkNowPlaying { [weak self] playerPID, isPlaying in
-            guard let self, self.playbackState == .checking(checkID) else { return }
-            self.playbackState = .idle
-            guard playerPID > 0 else { return }
-            action(self, playerPID, isPlaying)
         }
     }
 
@@ -756,7 +714,6 @@ final class ProximityLockStore {
             resetMonitoringState()
             systemController.removeLockNotification()
         }
-        resumeNowPlayingIfNeeded()
         checkForUpdatesIfNeeded()
     }
 

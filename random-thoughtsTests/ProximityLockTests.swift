@@ -110,7 +110,7 @@ struct ProximityLockTests {
         )
     }
 
-    @Test @MainActor func manualUnlockResumesPlaybackWhenAutomaticUnlockIsDisabled() async throws {
+    @Test @MainActor func manualUnlockLeavesPlaybackPausedWhenAutomaticUnlockIsDisabled() throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -123,8 +123,8 @@ struct ProximityLockTests {
         system.screenLocked = false
         store.handleSystemEvent(.screenUnlocked)
         store.handleSystemEvent(.screenUnlocked)
-        await waitUntil(timeout: .seconds(2)) { system.resumeCount == 1 }
-        #expect(system.resumeCount == 1)
+        #expect(system.pauseCount == 1)
+        #expect(!system.isPlaying)
         #expect(system.scriptEvents.isEmpty)
     }
 
@@ -733,13 +733,13 @@ struct ProximityLockTests {
         #expect(system.scriptEvents == ["away:-90"])
         store.handleSystemEvent(.screenUnlocked)
         #expect(system.scriptEvents == ["away:-90"])
-        #expect(system.resumeCount == 0)
+        #expect(!system.isPlaying)
         system.screenLocked = false
         store.handleSystemEvent(.screenUnlocked)
         store.handleSystemEvent(.screenUnlocked)
-        await waitUntil(timeout: .seconds(2)) { system.resumeCount == 1 }
         #expect(system.scriptEvents == ["away:-90", "unlocked:-50"])
-        #expect(system.resumeCount == 1)
+        #expect(system.pauseCount == 1)
+        #expect(!system.isPlaying)
         system.screenLocked = true
         store.handleSystemEvent(.screenLocked)
         system.screenLocked = false

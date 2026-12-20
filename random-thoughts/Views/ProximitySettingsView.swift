@@ -142,7 +142,7 @@ struct ProximitySettingsView: View {
             }
             .disabled(store.configuration.selectedDeviceID == nil)
             .pointerStyle(store.configuration.selectedDeviceID == nil ? .default : .link)
-            Toggle("锁定期间暂停“正在播放”", isOn: valueBinding(\.pauseNowPlaying))
+            Toggle("锁屏时暂停播放", isOn: valueBinding(\.pauseNowPlaying))
                 .pointerStyle(.link)
             Toggle("锁定后立即关闭显示器", isOn: valueBinding(\.turnOffDisplayOnLock))
                 .pointerStyle(.link)
